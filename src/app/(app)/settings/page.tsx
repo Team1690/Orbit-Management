@@ -73,6 +73,22 @@ export default async function SettingsPage() {
           >
             <input name="missed_checkout_hours" type="number" min={1} max={48} defaultValue={s.missed_checkout_hours} className="input" />
           </Field>
+          <Field
+            label="Rides: who has no ride, hours before the end"
+            hint="For meetings with rides home: captains and subteam leads get who hasn't signed up for a ride (or is still on a waiting list) this long before the meeting ends. 0 turns it off."
+          >
+            <input name="rides_alert_hours" type="number" min={0} max={12} defaultValue={s.rides_alert_hours} className="input" />
+          </Field>
+          <Field label="Bus reminders" hint="Students signed up for each bus who haven't checked out yet get a reminder to go at this time.">
+            <span className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+              <span className="inline-flex items-center gap-2">
+                Route 1 <TimeInput name="bus_1_reminder" defaultValue={s.bus_1_reminder} required aria-label="Bus route 1 reminder" />
+              </span>
+              <span className="inline-flex items-center gap-2">
+                Route 70 <TimeInput name="bus_70_reminder" defaultValue={s.bus_70_reminder} required aria-label="Bus route 70 reminder" />
+              </span>
+            </span>
+          </Field>
           <Field label="Create meetings (days ahead)">
             <input name="schedule_days_ahead" type="number" min={7} max={90} defaultValue={s.schedule_days_ahead} className="input" />
           </Field>

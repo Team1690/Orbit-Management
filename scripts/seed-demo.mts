@@ -235,6 +235,34 @@ await db.transaction(async (q) => {
   }
   await q.query("UPDATE schedule SET generated_until = $1", [addDays(today, 21)]);
 
+  // --- Rides home: the live meeting and the weekly team meetings ask how everyone gets home ----------
+  await q.query("UPDATE schedule SET rides = 1 WHERE title = 'Team meeting'");
+  await q.query("UPDATE meetings SET rides = 1 WHERE id = $1 OR (title = 'Team meeting' AND date >= $2)", [liveId, today]);
+  // Students at school now, except the demo member and subteam lead, who are left to sign up themselves.
+  const here = (
+    await q.query<{ id: number }>(
+      `SELECT u.id FROM visits v JOIN users u ON u.id = v.user_id
+        WHERE v.check_out IS NULL AND u.role <> 'mentor' AND u.email NOT IN ('member@demo.orbit', 'lead@demo.orbit') ORDER BY u.id`,
+    )
+  ).rows.map((r) => r.id);
+  const insertRide = insert(q, "INSERT INTO rides (meeting_id, user_id, kind, seats, areas, leave_time, driver_id, area) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)", false);
+  const ride = async (i: number, kind: string, extra: { seats?: number; areas?: string; leave?: string; driver?: number; area?: string } = {}) => {
+    if (here[i] === undefined) return;
+    await insertRide(liveId, here[i], kind, extra.seats ?? null, extra.areas ?? null, extra.leave ?? null, extra.driver ?? null, extra.area ?? null);
+  };
+  await ride(0, "driver", { seats: 3, areas: "Givat Ada|Alona", leave: liveEnd });
+  await insertRide(liveId, mentorIds[0], "driver", 4, "Zichron Ya'akov|Or Akiva", null, null, null);
+  await ride(1, "passenger", { driver: here[0] });
+  await ride(2, "passenger", { driver: here[0] });
+  await ride(3, "passenger", { driver: mentorIds[0] });
+  await ride(4, "bus_1");
+  await ride(5, "bus_1");
+  await ride(6, "bus_70");
+  await ride(7, "waiting", { area: "Pardes Hana" });
+  await ride(8, "waiting", { area: "Pardes Hana" });
+  await ride(9, "waiting", { area: "Alona" });
+  await ride(10, "own");
+
   // A one-off meeting this week for two of the extra teams only (see src/lib/audience.ts).
   await q.query(
     "INSERT INTO meetings (title, date, start_time, end_time, mandatory, rsvp, audience) VALUES ($1, $2, $3, $4, 1, 1, $5)",

@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { addScheduleRule, createMeeting, deleteScheduleRule, setScheduleAudience } from "@/actions/meetings";
+import { addScheduleRule, createMeeting, deleteScheduleRule, setScheduleAudience, setScheduleRides } from "@/actions/meetings";
 import { AudiencePicker } from "@/components/audience-picker";
 import { ActionForm, ConfirmButton, Reveal, SubmitButton } from "@/components/client";
 import { Badge, Card, Empty, Field, PageHeader } from "@/components/ui";
@@ -29,6 +29,7 @@ function MeetingFlags({ m }: { m: Meeting }) {
       {!m.rsvp ? <Badge>No RSVP</Badge> : null}
       {m.open_to_all ? <Badge tone="green">Open</Badge> : null}
       {m.no_checkin ? <Badge tone="purple">No check-in</Badge> : null}
+      {m.rides ? <Badge>Rides</Badge> : null}
       {forWho ? <Badge tone="blue">For: {forWho}</Badge> : null}
     </>
   );
@@ -186,8 +187,17 @@ export default async function MeetingsPage() {
                                 <span className="font-medium">{WEEKDAY_NAMES[r.weekday]}</span> {r.start_time}–{r.end_time}
                                 <span className="block text-xs text-slate-500">
                                   {r.title} · {audienceLabel(parseAudience(r.audience)) ?? "Whole team"}
+                                  {r.rides ? " · Rides" : ""}
                                 </span>
                               </span>
+                              <div className="flex shrink-0 items-center gap-3">
+                              <form action={setScheduleRides}>
+                                <input type="hidden" name="id" value={r.id} />
+                                <input type="hidden" name="rides" value={r.rides ? "0" : "1"} />
+                                <SubmitButton className="text-xs font-medium text-brand-700 hover:underline" pendingText="…">
+                                  {r.rides ? "Remove rides" : "Add rides"}
+                                </SubmitButton>
+                              </form>
                               <form action={deleteScheduleRule}>
                                 <input type="hidden" name="id" value={r.id} />
                                 <ConfirmButton
@@ -197,6 +207,7 @@ export default async function MeetingsPage() {
                                   Remove
                                 </ConfirmButton>
                               </form>
+                              </div>
                             </div>
                             <Reveal label="Change who comes" className="mt-1 text-xs font-medium text-brand-700 hover:underline">
                               <ActionForm action={setScheduleAudience.bind(null, r.id)} className="mt-2 space-y-2 rounded-xl bg-slate-50 p-3">
@@ -251,6 +262,15 @@ export default async function MeetingsPage() {
               <Field label="Reminder (hours before)" className="col-span-2" hint="Notifies everyone invited, except those who said they can't come. Leave empty for no reminder.">
                 <input name="reminder_hours" type="number" min={1} max={168} placeholder="e.g. 2" className="input" />
               </Field>
+              <label className="col-span-2 flex items-start gap-2 text-sm">
+                <input type="checkbox" name="rides" className="mt-0.5 size-4" />
+                <span>
+                  Rides home
+                  <span className="block text-xs text-slate-500">
+                    Students sign up in the Rides tab for how they&apos;re getting home: driving, a seat in someone&apos;s car, a bus or the waiting list for their area.
+                  </span>
+                </span>
+              </label>
               <AudiencePicker students={students} selected={null} className="col-span-2" />
               <div className="col-span-2">
                 <SubmitButton className="btn btn-secondary w-full">Add weekly slot</SubmitButton>
@@ -292,6 +312,15 @@ export default async function MeetingsPage() {
                 <span>
                   Closed meeting
                   <span className="block text-xs text-slate-500">Only the people invited see it. Unticked (the default), everyone sees it on their home screen and gets an FYI notification, quiet for those not invited.</span>
+                </span>
+              </label>
+              <label className="col-span-2 flex items-start gap-2 text-sm">
+                <input type="checkbox" name="rides" className="mt-0.5 size-4" />
+                <span>
+                  Rides home
+                  <span className="block text-xs text-slate-500">
+                    Students sign up in the Rides tab for how they&apos;re getting home: driving, a seat in someone&apos;s car, a bus or the waiting list for their area.
+                  </span>
                 </span>
               </label>
               <Field label="Reminder (hours before)" className="col-span-2" hint="Notifies everyone invited, except those who said they can't come. Leave empty for no reminder.">

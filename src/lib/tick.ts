@@ -5,6 +5,7 @@ import { sendMeetingReminders, sendRsvpNotifications } from "./rsvp-reminders";
 import { sendVolunteerAsks } from "./volunteers";
 import { sendOpenMeetingFyi } from "./open-meetings";
 import { sendCheckoutFollowUps } from "./checkout-reminders";
+import { sendRideAlerts, sendRideReminders } from "./rides";
 import { createRsvpVisits } from "./rsvp-visits";
 import { applyAbsencesToNewMeetings } from "./absences";
 import { getSettings } from "./settings";
@@ -30,6 +31,8 @@ export async function runTick(force = false) {
   await sendMeetingSummaries(new Date(now));
   await createRsvpVisits(new Date(now));
   await sendCheckoutFollowUps(new Date(now));
+  await sendRideAlerts(new Date(now));
+  await sendRideReminders(new Date(now));
   await run("DELETE FROM sessions WHERE expires_at < ?", nowIso());
 }
 

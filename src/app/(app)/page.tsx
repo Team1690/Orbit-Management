@@ -3,7 +3,7 @@ import { deleteMyVisit, updateMyVisit } from "@/actions/mentors";
 import { askToLeave, cancelLeaveRequest, checkOutSelf, mentorCheckIn } from "@/actions/presence";
 import { volunteer } from "@/actions/volunteers";
 import { AutoRefresh, SubmitButton } from "@/components/client";
-import { MentorIcon, ScanIcon, UserIcon } from "@/components/icons";
+import { CarIcon, MentorIcon, ScanIcon, UserIcon } from "@/components/icons";
 import { InstallPrompt } from "@/components/install-prompt";
 import { SubteamNextMeeting } from "@/components/subteam-next-meeting";
 import { ReminderPrompt } from "@/components/push-toggle";
@@ -21,6 +21,7 @@ import { vapidPublicKey } from "@/lib/push";
 import { getSettings, tz } from "@/lib/settings";
 import { runTick } from "@/lib/tick";
 import { requestsFor, slotLabel, volunteeredMeetingIds } from "@/lib/volunteers";
+import { boardFrom, rideMeetings, rideSummary, ridesFor } from "@/lib/rides";
 import { addDays, localParts } from "@/lib/timeutil";
 import { memberCheckoutFrom, openVisit, recentVisits, userHours } from "@/lib/visits";
 import { RsvpCard } from "./rsvp-card";
@@ -78,6 +79,14 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
   const visits = await recentVisits(user.id, 5);
 
   const mentor = user.role === "mentor";
+  // Today's meeting with rides home: how this student is getting home (not asked of those who can't come).
+  const rideMeeting = mentor ? undefined : (await rideMeetings()).find((m) => m.date === t && (user.role === "captain" || forMe(m) || !!m.open_to_all));
+  const rideNotComing = rideMeeting ? (await rsvpsFor([rideMeeting.id])).some((r) => r.user_id === user.id && r.response === "no") : true;
+  const rides = rideMeeting && !rideNotComing ? await ridesFor(rideMeeting.id) : [];
+  const myRide = rideSummary(
+    rides.find((r) => r.user_id === user.id),
+    boardFrom(rides).cars,
+  );
   const plan = await mentorPlan(t, 7);
   const mentorsToday = plan[0].entries.filter((e) => !e.skipped && e.mentorId !== user.id);
   const myVisits = plan.flatMap((d) => d.entries.filter((e) => e.mentorId === user.id).map((e) => ({ date: d.date, ...e })));
@@ -169,6 +178,22 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
       )}
 
       <InstallPrompt />
+
+      {rideMeeting && !rideNotComing && (
+        <Link
+          href={`/rides?m=${rideMeeting.id}`}
+          className={`card card-pad flex items-center gap-4 transition hover:border-brand-300 ${myRide ? "" : "border-amber-300 bg-amber-50"}`}
+        >
+          <span className="flex size-12 shrink-0 items-center justify-center rounded-2xl bg-brand-600 text-white">
+            <CarIcon width={26} height={26} />
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="font-semibold">{myRide ? "Your ride home" : "How are you getting home today?"}</div>
+            <div className="text-sm text-slate-600">{myRide ?? "Sign up for a ride, a bus or the waiting list for your area."}</div>
+          </div>
+          <span className={myRide ? "btn btn-secondary" : "btn btn-primary"}>{myRide ? "Rides" : "Sign up"}</span>
+        </Link>
+      )}
 
       {mentor && (
         <Card

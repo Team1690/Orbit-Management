@@ -1,0 +1,291 @@
+import { inAudience, parseAudience } from "./audience";
+import { all, run } from "./db";
+import { firstName, relativeDay } from "./format";
+import { getMeeting, meetingWindow, type Meeting } from "./meetings";
+import { listStudents, type Member } from "./members";
+import { pushToCaptains, pushToUsers } from "./push";
+import { getSettings, tz } from "./settings";
+import { addDays, localParts, zonedToUtc } from "./timeutil";
+
+// Rides home. A meeting with rides on (meetings.rides, or copied from its weekly slot) asks every student
+// how they're getting home, one row per person in `rides`:
+//   driver     seats, areas ("|"-joined), leave_time ("HH:MM", or NULL = when the workshop closes)
+//   passenger  driver_id: riding with that driver
+//   waiting    area: the waiting list for that area. A driver who signs up for it (or frees a seat) messages
+//              everyone waiting there once (ride_offers), and they can join with one tap or say no thanks.
+//   bus_1, bus_70  a bus route: no seat limit and no leaving time
+//   own        getting home on their own (a parent, walking…)
+// Mentors can drive; they're never asked to sign up. Reminders (sendRideReminders, every minute): passengers
+// and their driver 30 minutes before the car leaves; bus riders still checked in at each bus's reminder time
+// (Settings). `rides_alert_hours` before the meeting ends, captains and subteam leads get who has no ride yet.
+
+export const RIDE_AREAS = ["Binyamina - East", "Binyamina - West", "Givat Ada", "Alona", "Pardes Hana", "Zichron Ya'akov", "Or Akiva"];
+
+export const BUS_ROUTES = { bus_1: "Bus route 1", bus_70: "Bus route 70" } as const;
+export type BusKind = keyof typeof BUS_ROUTES;
+export type RideKind = "driver" | "passenger" | "waiting" | BusKind | "own";
+
+export type Ride = {
+  meeting_id: number;
+  user_id: number;
+  kind: RideKind;
+  seats: number | null;
+  areas: string | null;
+  leave_time: string | null;
+  driver_id: number | null;
+  area: string | null;
+  reminded_at: string | null;
+  created_at: string;
+  name: string;
+  role: string;
+  subteam: string | null;
+};
+
+const HOUR = 3_600_000;
+const REMIND_BEFORE = 30 * 60_000;
+
+export const rideAreas = (r: Pick<Ride, "areas">) => (r.areas ? r.areas.split("|") : []);
+
+/** "at 19:30" or "when the workshop closes". */
+export const leavingLabel = (leaveTime: string | null) => (leaveTime ? `at ${leaveTime}` : "when the workshop closes");
+
+/** One line about someone's sign-up, for their home screen. */
+export function rideSummary(mine: Ride | undefined, cars: Car[]) {
+  if (!mine) return null;
+  const car = cars.find((c) => c.driver.user_id === (mine.kind === "driver" ? mine.user_id : mine.driver_id));
+  switch (mine.kind) {
+    case "driver":
+      return `Driving, leaving ${leavingLabel(mine.leave_time)} · ${car?.passengers.length ?? 0} of ${mine.seats} seats taken`;
+    case "passenger":
+      return car ? `With ${car.driver.name}, leaving ${leavingLabel(car.driver.leave_time)}` : "In a car";
+    case "waiting":
+      return `On the waiting list for ${mine.area}`;
+    case "own":
+      return "Getting home on your own";
+    default:
+      return BUS_ROUTES[mine.kind];
+  }
+}
+
+/** When a driver leaves: their time, or the meeting's end ("when the workshop closes"). */
+export function leaveAt(m: Pick<Meeting, "date" | "start_time" | "end_time">, leaveTime: string | null) {
+  return leaveTime ? zonedToUtc(m.date, leaveTime, tz()) : meetingWindow(m).end;
+}
+
+export function ridesFor(meetingId: number) {
+  return all<Ride>(
+    `SELECT r.*, u.name, u.role, u.subteam FROM rides r JOIN users u ON u.id = r.user_id
+      WHERE r.meeting_id = ? AND u.active = 1 ORDER BY lower(u.name)`,
+    meetingId,
+  );
+}
+
+/** Meetings with rides from today on (two weeks ahead), not cancelled. */
+export function rideMeetings(now = new Date()) {
+  const t = localParts(now, tz()).date;
+  return all<Meeting>("SELECT * FROM meetings WHERE rides = 1 AND cancelled = 0 AND date >= ? AND date <= ? ORDER BY date, start_time", t, addDays(t, 13));
+}
+
+export type Car = { driver: Ride; passengers: Ride[]; free: number };
+
+/** The rides of one meeting, grouped for the board. */
+export function boardFrom(rides: Ride[]) {
+  const cars: Car[] = rides
+    .filter((r) => r.kind === "driver")
+    .map((driver) => {
+      const passengers = rides.filter((r) => r.kind === "passenger" && r.driver_id === driver.user_id);
+      return { driver, passengers, free: Math.max(0, (driver.seats ?? 0) - passengers.length) };
+    })
+    .sort((a, b) => (a.driver.leave_time ?? "99:99").localeCompare(b.driver.leave_time ?? "99:99") || a.driver.name.localeCompare(b.driver.name));
+  const waiting = RIDE_AREAS.map((area) => ({ area, people: rides.filter((r) => r.kind === "waiting" && r.area === area) })).filter((w) => w.people.length);
+  return {
+    cars,
+    buses: { bus_1: rides.filter((r) => r.kind === "bus_1"), bus_70: rides.filter((r) => r.kind === "bus_70") } as Record<BusKind, Ride[]>,
+    waiting,
+    own: rides.filter((r) => r.kind === "own"),
+  };
+}
+
+/** Whether this person can sign up for this meeting's rides: mentors and captains for any; members when invited or it's open. */
+export async function canRide(user: { id: number; role: string }, m: Meeting, member?: Member) {
+  if (user.role !== "member") return true;
+  if (m.open_to_all) return true;
+  if (member && inAudience(parseAudience(m.audience), member)) return true;
+  return !!(await all("SELECT 1 FROM volunteers WHERE meeting_id = ? AND user_id = ?", m.id, user.id)).length;
+}
+
+/** Students who should say how they're getting home: invited (or volunteering), and not "can't come". */
+export async function expectedRiders(m: Meeting) {
+  const audience = parseAudience(m.audience);
+  const ids = async (sql: string) => new Set((await all<{ user_id: number }>(sql, m.id)).map((r) => r.user_id));
+  const volunteers = await ids("SELECT user_id FROM volunteers WHERE meeting_id = ?");
+  const notComing = await ids("SELECT user_id FROM rsvps WHERE meeting_id = ? AND response = 'no'");
+  return (await listStudents()).filter((s) => (volunteers.has(s.id) || inAudience(audience, s)) && !notComing.has(s.id));
+}
+
+/** Students checked in at some point on this date. */
+async function cameOn(date: string) {
+  const zone = tz();
+  const rows = await all<{ user_id: number }>(
+    "SELECT DISTINCT user_id FROM visits WHERE check_in >= ? AND check_in < ?",
+    zonedToUtc(date, "00:00", zone).toISOString(),
+    zonedToUtc(addDays(date, 1), "00:00", zone).toISOString(),
+  );
+  return new Set(rows.map((r) => r.user_id));
+}
+
+/**
+ * Expected students with no ride sign-up yet. Once a meeting with check-in has started, only those who
+ * actually came: the rest aren't there to need a ride.
+ */
+export async function unsignedRiders(m: Meeting, now = new Date()) {
+  const signed = new Set((await all<{ user_id: number }>("SELECT user_id FROM rides WHERE meeting_id = ?", m.id)).map((r) => r.user_id));
+  let list = (await expectedRiders(m)).filter((s) => !signed.has(s.id));
+  if (!m.no_checkin && meetingWindow(m).start <= now) {
+    const came = await cameOn(m.date);
+    list = list.filter((s) => came.has(s.id));
+  }
+  return list;
+}
+
+/** "today", "tomorrow" or "on Thu 18 Dec", for messages. */
+function dayOf(m: Meeting) {
+  const d = relativeDay(m.date);
+  return d === "Today" || d === "Tomorrow" ? d.toLowerCase() : `on ${d}`;
+}
+const ridesUrl = (meetingId: number) => `/rides?m=${meetingId}`;
+
+/** Messages everyone on the waiting list for this driver's areas about the free seats, once per driver. */
+export async function offerSeats(meetingId: number, driverId: number) {
+  const m = await getMeeting(meetingId);
+  if (!m || !m.rides || m.cancelled) return;
+  const rides = await ridesFor(meetingId);
+  const car = boardFrom(rides).cars.find((c) => c.driver.user_id === driverId);
+  if (!car || car.free === 0) return;
+  const areas = rideAreas(car.driver);
+  const told = new Set(
+    (await all<{ passenger_id: number }>("SELECT passenger_id FROM ride_offers WHERE meeting_id = ? AND driver_id = ?", meetingId, driverId)).map((r) => r.passenger_id),
+  );
+  for (const w of rides.filter((r) => r.kind === "waiting" && r.area && areas.includes(r.area) && !told.has(r.user_id))) {
+    await run("INSERT INTO ride_offers (meeting_id, passenger_id, driver_id) VALUES (?, ?, ?) ON CONFLICT DO NOTHING", meetingId, w.user_id, driverId);
+    await pushToUsers([w.user_id], {
+      title: `${car.driver.name} can drive you home`,
+      body: `${m.title} ${dayOf(m)}: to ${w.area}, leaving ${leavingLabel(car.driver.leave_time)}. Want to go with them? Open Rides to join.`,
+      url: ridesUrl(meetingId),
+      tag: `ride-offer-${meetingId}`,
+    }).catch((err) => console.error("[orbit] ride offer push failed", err));
+  }
+}
+
+/** Tells people about a change to their ride (a driver who stopped, a passenger who left…). */
+export async function notifyRide(userIds: number[], m: Meeting, title: string, body: string) {
+  await pushToUsers(userIds, { title, body: `${m.title} ${dayOf(m)}. ${body}`, url: ridesUrl(m.id), tag: `ride-${m.id}` }).catch((err) =>
+    console.error("[orbit] ride push failed", err),
+  );
+}
+
+/** `rides_alert_hours` before each rides meeting ends: captains and subteam leads get who has no ride home yet. */
+export async function sendRideAlerts(now = new Date()) {
+  const { rides_alert_hours: hours, timezone } = await getSettings();
+  if (hours <= 0) return;
+  const t = localParts(now, timezone).date;
+  const meetings = await all<Meeting>(
+    "SELECT * FROM meetings WHERE rides = 1 AND cancelled = 0 AND rides_alert_at IS NULL AND date >= ? AND date <= ?",
+    addDays(t, -1),
+    addDays(t, 1),
+  );
+  for (const m of meetings) {
+    const end = meetingWindow(m).end.getTime();
+    if (now.getTime() < end - hours * HOUR || now.getTime() >= end) continue;
+    const claimed = await run("UPDATE meetings SET rides_alert_at = ? WHERE id = ? AND rides_alert_at IS NULL", now.toISOString(), m.id);
+    if (claimed.changes === 0) continue;
+    const unsigned = await unsignedRiders(m, now);
+    const waiting = (await ridesFor(m.id)).filter((r) => r.kind === "waiting");
+    if (unsigned.length || waiting.length) await alertNoRide(m, unsigned, waiting, now);
+  }
+}
+
+type NoRide = { id: number; name: string; subteam: string | null; area?: string | null };
+
+async function alertNoRide(m: Meeting, unsigned: NoRide[], waiting: Ride[], now: Date) {
+  const people: NoRide[] = [...unsigned, ...waiting.map((w) => ({ id: w.user_id, name: w.name, subteam: w.subteam, area: w.area }))];
+  const message = (list: NoRide[]) => {
+    const sorted = [...list].sort((a, b) => a.name.localeCompare(b.name));
+    const none = sorted.filter((p) => p.area === undefined).map((p) => p.name);
+    const wait = sorted.filter((p) => p.area !== undefined).map((p) => `${p.name} (${p.area})`);
+    return [none.length ? `Not signed up: ${none.join(", ")}.` : "", wait.length ? `Waiting for a driver: ${wait.join(", ")}.` : ""].filter(Boolean).join(" ");
+  };
+  const title = (n: number) => `${n} without a ride home from ${m.title}`;
+  await run("INSERT INTO alerts (kind, title, body, created_at) VALUES (?, ?, ?, ?)", "rides_missing", title(people.length), message(people), now.toISOString());
+  await pushToCaptains({ title: title(people.length), body: message(people), url: ridesUrl(m.id), tag: `rides-missing-${m.id}` }).catch((err) =>
+    console.error("[orbit] rides alert push failed", err),
+  );
+  const bySubteam = new Map<string, NoRide[]>();
+  for (const p of people) if (p.subteam) bySubteam.set(p.subteam, [...(bySubteam.get(p.subteam) ?? []), p]);
+  for (const [subteam, list] of bySubteam) {
+    const leads = (
+      await all<{ id: number }>("SELECT id FROM users WHERE active = 1 AND role = 'member' AND subteam_lead = 1 AND subteam = ?", subteam)
+    ).map((u) => u.id);
+    if (leads.length === 0) continue;
+    await pushToUsers(leads, { title: `${subteam}: ${title(list.length)}`, body: message(list), url: ridesUrl(m.id), tag: `rides-missing-${m.id}-${subteam}` }).catch((err) =>
+      console.error("[orbit] rides alert push to subteam leads failed", err),
+    );
+  }
+  console.info(`[orbit] rides alert for meeting ${m.id}: ${unsigned.length} not signed up, ${waiting.length} waiting`);
+}
+
+/**
+ * Today's ride reminders: passengers and their driver 30 minutes before the car leaves (the driver gets who's
+ * coming), and bus riders who haven't checked out yet at their bus's reminder time. Each person once.
+ */
+export async function sendRideReminders(now = new Date()) {
+  const { bus_1_reminder, bus_70_reminder, timezone } = await getSettings();
+  const t = localParts(now, timezone).date;
+  const meetings = await all<Meeting>("SELECT * FROM meetings WHERE rides = 1 AND cancelled = 0 AND date = ?", t);
+  if (meetings.length === 0) return;
+
+  // Who's left already: checked out today and not checked in again.
+  const visits = await all<{ user_id: number; check_out: string | null }>(
+    "SELECT user_id, check_out FROM visits WHERE check_in >= ? AND check_in < ?",
+    zonedToUtc(t, "00:00", timezone).toISOString(),
+    zonedToUtc(addDays(t, 1), "00:00", timezone).toISOString(),
+  );
+  const stillIn = new Set(visits.filter((v) => !v.check_out).map((v) => v.user_id));
+  const left = (id: number) => !stillIn.has(id) && visits.some((v) => v.user_id === id);
+  const claim = async (r: Ride) =>
+    (await run("UPDATE rides SET reminded_at = ? WHERE meeting_id = ? AND user_id = ? AND reminded_at IS NULL", now.toISOString(), r.meeting_id, r.user_id)).changes > 0;
+
+  for (const m of meetings) {
+    const rides = await ridesFor(m.id);
+    for (const { driver, passengers } of boardFrom(rides).cars) {
+      if (passengers.length === 0) continue;
+      const at = leaveAt(m, driver.leave_time).getTime();
+      if (now.getTime() < at - REMIND_BEFORE || now.getTime() >= at) continue;
+      const when = leavingLabel(driver.leave_time);
+      if (!driver.reminded_at && (await claim(driver))) {
+        await notifyRide(
+          [driver.user_id],
+          m,
+          `Leaving ${when}: ${passengers.length} riding with you`,
+          `You're taking ${passengers.map((p) => p.name).join(", ")}.`,
+        );
+      }
+      for (const p of passengers) {
+        if (p.reminded_at || left(p.user_id) || !(await claim(p))) continue;
+        const others = passengers.filter((o) => o.user_id !== p.user_id).map((o) => firstName(o.name));
+        await notifyRide(
+          [p.user_id],
+          m,
+          `Leaving ${when} with ${firstName(driver.name)}`,
+          `${driver.name} is driving you home${others.length ? `, with ${others.join(", ")}` : ""}. Check out on your way.`,
+        );
+      }
+    }
+    for (const r of rides.filter((x): x is Ride & { kind: BusKind } => x.kind === "bus_1" || x.kind === "bus_70")) {
+      if (r.reminded_at || left(r.user_id)) continue;
+      const at = zonedToUtc(m.date, r.kind === "bus_1" ? bus_1_reminder : bus_70_reminder, timezone).getTime();
+      if (now.getTime() < at || now.getTime() >= at + HOUR) continue;
+      if (await claim(r)) await notifyRide([r.user_id], m, `${BUS_ROUTES[r.kind]}: time to go`, "Check out on your way to the bus stop.");
+    }
+  }
+}

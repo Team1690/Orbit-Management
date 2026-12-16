@@ -34,6 +34,9 @@ export type Meeting = {
   /** One-off meetings with no check-in: answering Coming or Late counts as being there (attendance.ts, rsvp-visits.ts). */
   no_checkin: number;
   auto_visits_at: string | null;
+  /** Students sign up for a ride home (rides.ts). */
+  rides: number;
+  rides_alert_at: string | null;
 };
 
 export type SlotApplies = "all" | "in_season" | "off_season";
@@ -51,6 +54,8 @@ export type ScheduleRule = {
   audience: string | null;
   /** Copied to each meeting the slot creates; null = no reminder. */
   reminder_hours: number | null;
+  /** Copied to each meeting the slot creates: rides home sign-up. */
+  rides: number;
 };
 
 export const APPLIES_LABEL: Record<SlotApplies, string> = {
@@ -206,8 +211,8 @@ export async function ensureScheduledMeetings(now = new Date()) {
       for (; d <= horizon; d = addDays(d, 1)) {
         if (!slotAppliesOn(rule, d, await kindOn(d))) continue;
         await run(
-          `INSERT INTO meetings (title, date, start_time, end_time, mandatory, rsvp, schedule_id, audience, reminder_hours)
-           SELECT ?, ?, ?, ?, 1, 1, ?::int, ?::text, ?::int WHERE NOT EXISTS (SELECT 1 FROM meetings WHERE schedule_id = ? AND date = ?)`,
+          `INSERT INTO meetings (title, date, start_time, end_time, mandatory, rsvp, schedule_id, audience, reminder_hours, rides)
+           SELECT ?, ?, ?, ?, 1, 1, ?::int, ?::text, ?::int, ?::int WHERE NOT EXISTS (SELECT 1 FROM meetings WHERE schedule_id = ? AND date = ?)`,
           rule.title,
           d,
           rule.start_time,
@@ -215,6 +220,7 @@ export async function ensureScheduledMeetings(now = new Date()) {
           rule.id,
           rule.audience,
           rule.reminder_hours,
+          rule.rides,
           rule.id,
           d,
         );

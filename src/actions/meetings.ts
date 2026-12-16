@@ -83,6 +83,7 @@ function readMeeting(fd: FormData) {
     // Open unless "Closed meeting" is ticked.
     openToAll: !bool(fd, "closed"),
     noCheckin: bool(fd, "no_checkin"),
+    rides: bool(fd, "rides"),
     notes: optStr(fd, "notes"),
     audience: readAudience(fd, AUDIENCE_TEAMS),
     reminderHours,
@@ -97,7 +98,7 @@ export async function createMeeting(_: FormState, fd: FormData): Promise<FormSta
   if ("error" in v) return { error: v.error };
   const id = await tx(async () => {
     const { id } = await run(
-      "INSERT INTO meetings (title, date, start_time, end_time, mandatory, rsvp, open_to_all, no_checkin, notes, audience, reminder_hours, volunteer_reask_hours) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+      "INSERT INTO meetings (title, date, start_time, end_time, mandatory, rsvp, open_to_all, no_checkin, rides, notes, audience, reminder_hours, volunteer_reask_hours) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
       m.title,
       m.date,
       m.start,
@@ -106,6 +107,7 @@ export async function createMeeting(_: FormState, fd: FormData): Promise<FormSta
       m.rsvp,
       m.openToAll,
       m.noCheckin,
+      m.rides,
       m.notes,
       m.audience,
       m.reminderHours,
@@ -141,7 +143,9 @@ export async function updateMeeting(id: number, _: FormState, fd: FormData): Pro
     });
   }
   await run(
-    `UPDATE meetings SET title = ?, date = ?, start_time = ?, end_time = ?, mandatory = ?, rsvp = ?, open_to_all = ?, no_checkin = ?, notes = ?, audience = ?,
+    `UPDATE meetings SET title = ?, date = ?, start_time = ?, end_time = ?, mandatory = ?, rsvp = ?, open_to_all = ?, no_checkin = ?, rides = ?, notes = ?, audience = ?,
+       -- A moved meeting checks again who has no ride.
+       rides_alert_at = CASE WHEN date <> ? OR end_time <> ? THEN NULL ELSE rides_alert_at END,
        -- A new reminder time or a moved meeting gets its reminder again.
        reminder_sent_at = CASE WHEN reminder_hours IS DISTINCT FROM ?::int OR date <> ? OR start_time <> ? THEN NULL ELSE reminder_sent_at END,
        reminder_hours = ?
@@ -154,8 +158,11 @@ export async function updateMeeting(id: number, _: FormState, fd: FormData): Pro
     m.rsvp,
     m.openToAll,
     oneOff && m.noCheckin,
+    m.rides,
     m.notes,
     m.audience,
+    m.date,
+    m.end,
     m.reminderHours,
     m.date,
     m.start,
@@ -242,7 +249,7 @@ export async function addScheduleRule(_: FormState, fd: FormData): Promise<FormS
   const reminderHours = readReminder(fd);
   if (reminderHours === "invalid") return { error: REMINDER_ERROR };
   await run(
-    "INSERT INTO schedule (weekday, start_time, end_time, title, applies, audience, reminder_hours) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO schedule (weekday, start_time, end_time, title, applies, audience, reminder_hours, rides) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     weekday,
     start,
     end,
@@ -250,6 +257,7 @@ export async function addScheduleRule(_: FormState, fd: FormData): Promise<FormS
     applies,
     readAudience(fd, AUDIENCE_TEAMS),
     reminderHours,
+    bool(fd, "rides"),
   );
   await ensureScheduledMeetings();
   revalidatePath("/", "layout");
@@ -266,6 +274,18 @@ export async function setScheduleAudience(id: number, _: FormState, fd: FormData
   });
   revalidatePath("/", "layout");
   return { message: "Saved." };
+}
+
+/** Turns rides home on or off for a weekly slot, including its meetings from today on. */
+export async function setScheduleRides(fd: FormData) {
+  await requireStaff();
+  const id = Number(fd.get("id"));
+  const on = fd.get("rides") === "1";
+  await tx(async () => {
+    await run("UPDATE schedule SET rides = ? WHERE id = ?", on, id);
+    await run("UPDATE meetings SET rides = ? WHERE schedule_id = ? AND date >= ?", on, id, today());
+  });
+  revalidatePath("/", "layout");
 }
 
 /** Removes a weekly slot and its future meetings that nobody has answered yet. Past meetings stay. */

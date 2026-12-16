@@ -309,6 +309,40 @@ const MIGRATIONS: string[] = [
   ALTER TABLE visits ADD COLUMN excuse_requested_at TEXT;
   ALTER TABLE visits ADD COLUMN excused_by INTEGER REFERENCES users(id) ON DELETE SET NULL;
   `,
+
+  // 16: rides home (see rides.ts). A meeting with rides on, or a weekly slot that creates such meetings, asks
+  // every student how they're getting home: one row each in rides. ride_offers remembers which waiting
+  // students were told about which driver, and who said no thanks. rides_alert_at: captains and subteam
+  // leads got who has no ride yet.
+  `
+  ALTER TABLE meetings ADD COLUMN rides INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE meetings ADD COLUMN rides_alert_at TEXT;
+  ALTER TABLE schedule ADD COLUMN rides INTEGER NOT NULL DEFAULT 0;
+
+  CREATE TABLE rides (
+    meeting_id  INTEGER NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+    user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    kind        TEXT NOT NULL CHECK (kind IN ('driver', 'passenger', 'waiting', 'bus_1', 'bus_70', 'own')),
+    seats       INTEGER,
+    areas       TEXT,
+    leave_time  TEXT,
+    driver_id   INTEGER REFERENCES users(id) ON DELETE CASCADE,
+    area        TEXT,
+    reminded_at TEXT,
+    created_at  TEXT NOT NULL DEFAULT ${NOW},
+    PRIMARY KEY (meeting_id, user_id)
+  );
+  CREATE INDEX rides_driver ON rides(meeting_id, driver_id);
+
+  CREATE TABLE ride_offers (
+    meeting_id   INTEGER NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+    passenger_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    driver_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    sent_at      TEXT NOT NULL DEFAULT ${NOW},
+    declined_at  TEXT,
+    PRIMARY KEY (meeting_id, passenger_id, driver_id)
+  );
+  `,
 ];
 
 /** Lock id shared by every app instance, so only one of them migrates at a time. */

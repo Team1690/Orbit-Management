@@ -86,6 +86,7 @@ export default async function MeetingPage({ params }: PageProps<"/meetings/[id]"
             {!meeting.rsvp ? <Badge>No RSVP</Badge> : null}
             {meeting.open_to_all ? <Badge tone="green">Open to everyone</Badge> : null}
             {meeting.no_checkin ? <Badge tone="purple">No check-in: RSVPs count</Badge> : null}
+            {meeting.rides ? <Badge>Rides home</Badge> : null}
             <Badge tone="blue">For: {audienceLabel(parseAudience(meeting.audience)) ?? "whole team"}</Badge>
             {meeting.reminder_hours ? (
               <Badge>
@@ -97,6 +98,11 @@ export default async function MeetingPage({ params }: PageProps<"/meetings/[id]"
         }
         actions={
           <>
+            {meeting.rides && !meeting.cancelled ? (
+              <Link href={`/rides?m=${meeting.id}`} className="btn btn-secondary">
+                Rides
+              </Link>
+            ) : null}
             {!started || live ? (
               <a href="/qr" target="_blank" className="btn btn-primary">
                 <MonitorIcon /> Show check-in code
@@ -313,6 +319,15 @@ export default async function MeetingPage({ params }: PageProps<"/meetings/[id]"
                 <span>
                   Closed meeting
                   <span className="block text-xs text-slate-500">Only the people invited see it. Unticked (the default), everyone sees it on their home screen and gets an FYI notification, quiet for those not invited.</span>
+                </span>
+              </label>
+              <label className="col-span-2 flex items-start gap-2 text-sm">
+                <input type="checkbox" name="rides" defaultChecked={!!meeting.rides} className="mt-0.5 size-4" />
+                <span>
+                  Rides home
+                  <span className="block text-xs text-slate-500">
+                    Students sign up in the Rides tab for how they&apos;re getting home: driving, a seat in someone&apos;s car, a bus or the waiting list for their area.
+                  </span>
                 </span>
               </label>
               <Field label="Reminder (hours before)" className="col-span-2" hint="Notifies everyone invited, except those who said they can't come. Leave empty for no reminder.">

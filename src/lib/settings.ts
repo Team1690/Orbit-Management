@@ -20,6 +20,12 @@ export type Settings = {
   checkout_remind_every_hours: number;
   /** This many hours after the day's last meeting ends, anyone still checked in is marked "left without checking out". */
   missed_checkout_hours: number;
+  /** Hours before a rides meeting ends when captains and subteam leads get who has no ride home yet (0 = off). */
+  rides_alert_hours: number;
+  /** "HH:MM": students signed up for bus route 1 who haven't checked out yet get a reminder then. */
+  bus_1_reminder: string;
+  /** "HH:MM": the same for bus route 70. */
+  bus_70_reminder: string;
   /** How many days ahead meetings are created from the weekly schedule. */
   schedule_days_ahead: number;
   /** How often the check-in QR code changes, in minutes. */
@@ -51,6 +57,9 @@ const DEFAULTS: Omit<Settings, "qr_secret" | "display_key"> = {
   member_self_checkout_min: 15,
   checkout_remind_every_hours: 1,
   missed_checkout_hours: 4,
+  rides_alert_hours: 2,
+  bus_1_reminder: "20:10",
+  bus_70_reminder: "22:00",
   schedule_days_ahead: 21,
   qr_rotate_min: 1,
   flag_absences: 3,
@@ -72,6 +81,7 @@ const NUMERIC = new Set([
   "member_self_checkout_min",
   "checkout_remind_every_hours",
   "missed_checkout_hours",
+  "rides_alert_hours",
 ]);
 
 // The last settings read, so tz() can stay synchronous for the date helpers. Refreshed by every

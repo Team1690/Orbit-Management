@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { AutoRefresh } from "@/components/client";
-import { ClockIcon, DownloadIcon, PlusIcon } from "@/components/icons";
+import { ClockIcon, CopyIcon, PlusIcon } from "@/components/icons";
 import { ExcuseButton, LeaveTag } from "@/components/leave-request";
 import { Avatar, Badge, Card, Empty, PageHeader } from "@/components/ui";
 import { summarize, summaryFor } from "@/lib/attendance";
@@ -105,7 +105,7 @@ export default async function MembersPage({ searchParams }: PageProps<"/members"
               <ClockIcon /> Hours report
             </Link>
             <Link href="/members/export" className="btn btn-secondary">
-              <DownloadIcon /> Export CSV
+              <CopyIcon /> Export list
             </Link>
             <Link href="/members/new" className="btn btn-primary">
               <PlusIcon /> Add members

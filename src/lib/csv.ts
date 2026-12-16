@@ -10,12 +10,6 @@ export function csvCell(value: string | number | null | undefined) {
   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
-/** A phone number kept as text, so Excel and Sheets don't drop the leading 0 of "050…" or turn "+972…" into a number. */
-export function csvPhone(value: string | null | undefined) {
-  if (!value) return "";
-  return /^[0-9+\-() ]+$/.test(value) ? `"=""${value}"""` : csvCell(value);
-}
-
 /** A downloadable CSV file from ready-made lines (cells already passed through csvCell / csvPhone). */
 export function csvResponse(filename: string, lines: string[]) {
   // BOM so Excel opens the file as UTF-8 (Hebrew names).
