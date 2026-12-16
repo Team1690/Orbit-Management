@@ -155,18 +155,6 @@ export async function waitForRide(_: FormState, fd: FormData): Promise<FormState
   return { message: `You're on the waiting list for ${area}. You'll get a message when a driver going there signs up.` };
 }
 
-export async function goOwnWay(_: FormState, fd: FormData): Promise<FormState> {
-  const c = await context(fd);
-  if ("error" in c) return { error: c.error };
-  const { user, m } = c;
-  if (user.role === "mentor") return { error: STUDENTS_ONLY };
-  const before = await currentRide(m.id, user.id);
-  const f: Fields = { kind: "own" };
-  await write(m.id, user.id, f);
-  await afterChange(m, user, before, f);
-  return { message: "Saved." };
-}
-
 /** Takes back the sign-up (and, for a driver, the car: its passengers are told to pick another ride). */
 export async function cancelRide(_: FormState, fd: FormData): Promise<FormState> {
   const c = await context(fd);

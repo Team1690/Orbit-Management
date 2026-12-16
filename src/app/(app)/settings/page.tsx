@@ -79,6 +79,12 @@ export default async function SettingsPage() {
           >
             <input name="rides_alert_hours" type="number" min={0} max={12} defaultValue={s.rides_alert_hours} className="input" />
           </Field>
+          <Field
+            label="Rides: remind who hasn't signed up every (hours)"
+            hint="Students who answered Coming or Late to a meeting with rides home but haven't signed up for a ride: this long after they answered (or when the meeting starts, if that's sooner), then this often until they sign up or the meeting ends. None between 22:00 and 07:00. 0 turns it off."
+          >
+            <input name="rides_remind_every_hours" type="number" min={0} max={48} defaultValue={s.rides_remind_every_hours} className="input" />
+          </Field>
           <Field label="Bus reminders" hint="Students signed up for each bus who haven't checked out yet get a reminder to go at this time.">
             <span className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
               <span className="inline-flex items-center gap-2">

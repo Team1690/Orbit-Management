@@ -261,7 +261,6 @@ await db.transaction(async (q) => {
   await ride(7, "waiting", { area: "Pardes Hana" });
   await ride(8, "waiting", { area: "Pardes Hana" });
   await ride(9, "waiting", { area: "Alona" });
-  await ride(10, "own");
 
   // A one-off meeting this week for two of the extra teams only (see src/lib/audience.ts).
   await q.query(

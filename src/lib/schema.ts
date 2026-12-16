@@ -343,6 +343,15 @@ const MIGRATIONS: string[] = [
     PRIMARY KEY (meeting_id, passenger_id, driver_id)
   );
   `,
+
+  // 17: students who said they're coming to a rides meeting but haven't signed up get a reminder every few
+  // hours (rsvps.ride_reminded_at: the last one). "On their own" is gone: those students are asked again.
+  `
+  ALTER TABLE rsvps ADD COLUMN ride_reminded_at TEXT;
+  DELETE FROM rides WHERE kind = 'own';
+  ALTER TABLE rides DROP CONSTRAINT IF EXISTS rides_kind_check;
+  ALTER TABLE rides ADD CONSTRAINT rides_kind_check CHECK (kind IN ('driver', 'passenger', 'waiting', 'bus_1', 'bus_70'));
+  `,
 ];
 
 /** Lock id shared by every app instance, so only one of them migrates at a time. */

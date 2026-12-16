@@ -14,16 +14,17 @@ import { addDays, localParts, zonedToUtc } from "./timeutil";
 //   waiting    area: the waiting list for that area. A driver who signs up for it (or frees a seat) messages
 //              everyone waiting there once (ride_offers), and they can join with one tap or say no thanks.
 //   bus_1, bus_70  a bus route: no seat limit and no leaving time
-//   own        getting home on their own (a parent, walking…)
-// Mentors can drive; they're never asked to sign up. Reminders (sendRideReminders, every minute): passengers
-// and their driver 30 minutes before the car leaves; bus riders still checked in at each bus's reminder time
-// (Settings). `rides_alert_hours` before the meeting ends, captains and subteam leads get who has no ride yet.
+// Every student picks one of these. Mentors can drive; they're never asked to sign up. Every minute:
+//   sendRideSignupReminders  students who said they're coming but haven't signed up, every `rides_remind_every_hours`
+//   sendRideReminders        passengers and their driver 30 minutes before the car leaves; bus riders still
+//                            checked in at each bus's reminder time (Settings)
+//   sendRideAlerts           `rides_alert_hours` before the meeting ends, captains and subteam leads get who has no ride yet
 
 export const RIDE_AREAS = ["Binyamina - East", "Binyamina - West", "Givat Ada", "Alona", "Pardes Hana", "Zichron Ya'akov", "Or Akiva"];
 
 export const BUS_ROUTES = { bus_1: "Bus route 1", bus_70: "Bus route 70" } as const;
 export type BusKind = keyof typeof BUS_ROUTES;
-export type RideKind = "driver" | "passenger" | "waiting" | BusKind | "own";
+export type RideKind = "driver" | "passenger" | "waiting" | BusKind;
 
 export type Ride = {
   meeting_id: number;
@@ -60,8 +61,6 @@ export function rideSummary(mine: Ride | undefined, cars: Car[]) {
       return car ? `With ${car.driver.name}, leaving ${leavingLabel(car.driver.leave_time)}` : "In a car";
     case "waiting":
       return `On the waiting list for ${mine.area}`;
-    case "own":
-      return "Getting home on your own";
     default:
       return BUS_ROUTES[mine.kind];
   }
@@ -102,7 +101,6 @@ export function boardFrom(rides: Ride[]) {
     cars,
     buses: { bus_1: rides.filter((r) => r.kind === "bus_1"), bus_70: rides.filter((r) => r.kind === "bus_70") } as Record<BusKind, Ride[]>,
     waiting,
-    own: rides.filter((r) => r.kind === "own"),
   };
 }
 
@@ -182,6 +180,57 @@ export async function notifyRide(userIds: number[], m: Meeting, title: string, b
   await pushToUsers(userIds, { title, body: `${m.title} ${dayOf(m)}. ${body}`, url: ridesUrl(m.id), tag: `ride-${m.id}` }).catch((err) =>
     console.error("[orbit] ride push failed", err),
   );
+}
+
+/** No sign-up reminders between these local hours (22:00–07:00), like the RSVP reminders; one due at night waits for the morning. */
+const QUIET_START = 22;
+const QUIET_END = 7;
+
+/**
+ * Students who answered Coming or Late to a rides meeting and haven't signed up (a car, a bus or a waiting
+ * list): a reminder `rides_remind_every_hours` after they answered, or when the meeting starts if that's
+ * sooner, then every that many hours until they sign up or the meeting ends. Each student has their own
+ * clock (rsvps.ride_reminded_at holds their last reminder). Once a meeting with check-in has started, only
+ * those who came (unsignedRiders).
+ */
+export async function sendRideSignupReminders(now = new Date()) {
+  const { rides_remind_every_hours: every } = await getSettings();
+  if (every <= 0) return;
+  const hour = Number(localParts(now, tz()).time.slice(0, 2));
+  if (hour < QUIET_END || hour >= QUIET_START) return;
+  for (const m of await rideMeetings(now)) {
+    const { start, end } = meetingWindow(m);
+    if (end <= now) continue;
+    const answered = await all<{ user_id: number; responded_at: string; ride_reminded_at: string | null }>(
+      `SELECT r.user_id, r.responded_at, r.ride_reminded_at FROM rsvps r
+        WHERE r.meeting_id = ? AND r.response IN ('yes', 'late')
+          AND NOT EXISTS (SELECT 1 FROM rides x WHERE x.meeting_id = r.meeting_id AND x.user_id = r.user_id)`,
+      m.id,
+    );
+    const due = answered.filter((r) => {
+      const at = r.ride_reminded_at
+        ? Date.parse(r.ride_reminded_at) + every * HOUR
+        : Math.min(Date.parse(r.responded_at) + every * HOUR, start.getTime());
+      return now.getTime() >= at;
+    });
+    if (due.length === 0) continue;
+    const unsigned = new Set((await unsignedRiders(m, now)).map((s) => s.id));
+    const to: number[] = [];
+    for (const r of due) {
+      if (!unsigned.has(r.user_id)) continue;
+      const claimed = await run(
+        "UPDATE rsvps SET ride_reminded_at = ? WHERE meeting_id = ? AND user_id = ? AND ride_reminded_at IS NOT DISTINCT FROM ?::text",
+        now.toISOString(),
+        m.id,
+        r.user_id,
+        r.ride_reminded_at,
+      );
+      if (claimed.changes > 0) to.push(r.user_id);
+    }
+    if (to.length === 0) continue;
+    await notifyRide(to, m, "How are you getting home?", "You haven't signed up for a ride home yet: pick a car, a bus or the waiting list for your area.");
+    console.info(`[orbit] ride sign-up reminder for meeting ${m.id}: ${to.length} student${to.length === 1 ? "" : "s"}`);
+  }
 }
 
 /** `rides_alert_hours` before each rides meeting ends: captains and subteam leads get who has no ride home yet. */

@@ -22,6 +22,8 @@ export type Settings = {
   missed_checkout_hours: number;
   /** Hours before a rides meeting ends when captains and subteam leads get who has no ride home yet (0 = off). */
   rides_alert_hours: number;
+  /** Students who said they're coming to a rides meeting but haven't signed up get a reminder this often (0 = off). */
+  rides_remind_every_hours: number;
   /** "HH:MM": students signed up for bus route 1 who haven't checked out yet get a reminder then. */
   bus_1_reminder: string;
   /** "HH:MM": the same for bus route 70. */
@@ -58,6 +60,7 @@ const DEFAULTS: Omit<Settings, "qr_secret" | "display_key"> = {
   checkout_remind_every_hours: 1,
   missed_checkout_hours: 4,
   rides_alert_hours: 2,
+  rides_remind_every_hours: 12,
   bus_1_reminder: "20:10",
   bus_70_reminder: "22:00",
   schedule_days_ahead: 21,
@@ -82,6 +85,7 @@ const NUMERIC = new Set([
   "checkout_remind_every_hours",
   "missed_checkout_hours",
   "rides_alert_hours",
+  "rides_remind_every_hours",
 ]);
 
 // The last settings read, so tz() can stay synchronous for the date helpers. Refreshed by every

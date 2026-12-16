@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { cancelRide, declineOffer, driveRide, goOwnWay, rideWith, takeBus, waitForRide } from "@/actions/rides";
+import { cancelRide, declineOffer, driveRide, rideWith, takeBus, waitForRide } from "@/actions/rides";
 import { ActionForm, ConfirmButton, Reveal, SubmitButton } from "@/components/client";
 import { CarIcon } from "@/components/icons";
 import { Badge, CHIP_CLASS, Card, Empty, Field, PageHeader } from "@/components/ui";
@@ -206,18 +206,6 @@ function Choices({ m, cars, mine, busTimes }: { m: Meeting; cars: Car[]; mine: R
           </div>
         </section>
       )}
-      {mine?.kind !== "own" && (
-        <section>
-          <h3 className="text-sm font-semibold text-slate-900">Another way</h3>
-          <ActionForm action={goOwnWay} className="mt-1">
-            <MeetingId m={m} />
-            <SubmitButton className="btn btn-secondary btn-sm" pendingText="…">
-              Getting home on my own
-            </SubmitButton>
-            <span className="mt-1 block text-xs text-slate-500">A parent picking you up, walking…</span>
-          </ActionForm>
-        </section>
-      )}
     </div>
   );
 }
@@ -371,7 +359,6 @@ export default async function RidesPage({ searchParams }: PageProps<"/rides">) {
                   <div className="text-sm text-slate-600">If you&apos;re still checked in at {busTimes[mine.kind]}, you&apos;ll get a reminder to go.</div>
                 </div>
               )}
-              {mine.kind === "own" && <div className="font-semibold">Getting home on your own</div>}
 
               {mine.kind !== "driver" && (
                 <div className="flex flex-wrap gap-2">
@@ -483,11 +470,6 @@ export default async function RidesPage({ searchParams }: PageProps<"/rides">) {
         </Card>
       )}
 
-      {board.own.length > 0 && (
-        <Card title={`On their own (${board.own.length})`}>
-          <p className="text-sm text-slate-700">{names(board.own)}</p>
-        </Card>
-      )}
     </div>
   );
 }
