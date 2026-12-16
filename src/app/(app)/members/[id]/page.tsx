@@ -11,8 +11,8 @@ import { fmtDate, fmtDateTime, fmtDay, fmtDuration, fmtHours, fmtTime, pct } fro
 import { rsvpDetail } from "@/lib/late-by";
 import { WEEKDAY_NAMES, meetingWindow, meetingsBetween } from "@/lib/meetings";
 import { mentorSlots } from "@/lib/mentors";
-import { subjectsText } from "@/components/member-fields";
-import { getMember, notesFor, hasRoleBadge, roleLabel } from "@/lib/members";
+import { MachineBadges, subjectsText } from "@/components/member-fields";
+import { getMember, notesFor, hasRoleBadge, machineTagLabel, roleLabel } from "@/lib/members";
 import { currentPeriod, listSeasons, seasonPeriod, thisWeek, today } from "@/lib/periods";
 import { tz } from "@/lib/settings";
 import { localParts } from "@/lib/timeutil";
@@ -104,6 +104,7 @@ export default async function MemberPage({ params }: PageProps<"/members/[id]">)
               <Badge key={t}>{t}</Badge>
             ))}
             {m.grade && <Badge>Grade {m.grade}</Badge>}
+            <MachineBadges tags={m.machines} />
             {!m.active && <Badge tone="red">Inactive</Badge>}
             {visit ? <Badge tone="green">At school since {fmtTime(visit.check_in)}</Badge> : null}
           </span>
@@ -286,6 +287,9 @@ export default async function MemberPage({ params }: PageProps<"/members/[id]">)
               )}
               <div className="col-span-2">
                 <Detail label="Teams" value={[...m.subteams, ...m.teams].join(", ")} />
+              </div>
+              <div className="col-span-2">
+                <Detail label="Machines" value={m.machines.map(machineTagLabel).join(", ") || null} />
               </div>
               <Detail label="Phone" value={m.phone} />
               <Detail label="Birthday" value={m.birthday ? fmtDate(m.birthday, true) : null} />

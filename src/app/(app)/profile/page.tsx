@@ -6,7 +6,7 @@ import { addAbsence, deleteAbsence } from "@/actions/absences";
 import { ActionForm, ConfirmButton, SubmitButton } from "@/components/client";
 import { Avatar, Badge, Card, Field } from "@/components/ui";
 import { requireUser } from "@/lib/auth";
-import { SubjectInputs } from "@/components/member-fields";
+import { MachineBadges, SubjectInputs } from "@/components/member-fields";
 import { PushToggle } from "@/components/push-toggle";
 import { SHIRT_SIZES, getMember, hasRoleBadge, roleLabel } from "@/lib/members";
 import { vapidPublicKey } from "@/lib/push";
@@ -41,6 +41,7 @@ export default async function ProfilePage() {
               </Badge>
             ))}
             {m.grade && <Badge>Grade {m.grade}</Badge>}
+            <MachineBadges tags={m.machines} />
           </div>
         </div>
       </div>

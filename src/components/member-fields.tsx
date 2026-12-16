@@ -1,5 +1,5 @@
-import { Field } from "./ui";
-import { EXTRA_TEAMS, SCHOOL_SUBJECTS, SUBTEAMS } from "@/lib/members";
+import { Badge, Field } from "./ui";
+import { EXTRA_TEAMS, MACHINES, MACHINE_LEVELS, SCHOOL_SUBJECTS, SUBTEAMS, machineTagLabel, type MachineTag } from "@/lib/members";
 
 export function SubteamSelect({ defaultValue }: { defaultValue?: string | null }) {
   return (
@@ -53,6 +53,48 @@ export function TeamCheckboxes({ selected = [], className = "" }: { selected?: s
       </div>
     </fieldset>
   );
+}
+
+/** One row per machine: not tagged, Capable or Guide. `machines_form` tells the server the form has them. */
+export function MachineTagFields({ selected = [], className = "" }: { selected?: MachineTag[]; className?: string }) {
+  const choices: [string, string][] = [["", "No"], ...Object.entries(MACHINE_LEVELS)];
+  return (
+    <fieldset className={className}>
+      <legend className="label">Machines</legend>
+      <input type="hidden" name="machines_form" value="1" />
+      <div className="divide-y divide-slate-100 rounded-xl border border-slate-200">
+        {MACHINES.map((machine) => {
+          const current = selected.find((t) => t.machine === machine)?.level ?? "";
+          return (
+            <div key={machine} role="radiogroup" aria-label={machine} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+              <span className="text-sm font-medium text-slate-800">{machine}</span>
+              <span className="flex gap-1.5">
+                {choices.map(([value, label]) => (
+                  <label
+                    key={value}
+                    className="cursor-pointer rounded-lg border border-slate-300 px-2.5 py-1 text-sm text-slate-700 has-[:checked]:border-brand-500 has-[:checked]:bg-brand-50 has-[:checked]:font-medium has-[:checked]:text-brand-800 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-brand-500"
+                  >
+                    <input type="radio" name={`machine:${machine}`} value={value} defaultChecked={current === value} className="sr-only" />
+                    {label}
+                  </label>
+                ))}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+      <p className="mt-1 text-xs text-slate-500">Capable: can use the machine. Guide: can also teach others to use it.</p>
+    </fieldset>
+  );
+}
+
+/** A member's machine tags as badges: guides green, capable gray. */
+export function MachineBadges({ tags }: { tags: MachineTag[] }) {
+  return tags.map((t) => (
+    <Badge key={t.machine} tone={t.level === "guide" ? "green" : "gray"}>
+      {machineTagLabel(t)}
+    </Badge>
+  ));
 }
 
 export function SubjectInputs({ subject1, subject2, className = "" }: { subject1?: string | null; subject2?: string | null; className?: string }) {

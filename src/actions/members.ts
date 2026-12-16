@@ -6,7 +6,7 @@ import { redirect } from "next/navigation";
 import { requireStaff, requireUser, type Role } from "@/lib/auth";
 import { one, run, tx } from "@/lib/db";
 import { DATE_RE, EMAIL_RE, int, optStr, str, type FormState } from "@/lib/forms";
-import { SUBTEAMS, createInvite, normalizeSubteam, setMentorSubteams, setTeams } from "@/lib/members";
+import { MACHINES, SUBTEAMS, createInvite, isMachineLevel, normalizeSubteam, setMachineTags, setMentorSubteams, setTeams, type MachineTag } from "@/lib/members";
 import { appOrigin } from "@/lib/qr";
 import { readVisitTimes } from "@/lib/visits";
 
@@ -172,6 +172,15 @@ export async function updateMember(id: number, _: FormState, fd: FormData): Prom
     );
     await setTeams(id, fd.getAll("teams").map(String));
     await setMentorSubteams(id, r.role === "mentor" ? picked : []);
+    // One choice per machine on the edit form: "", "capable" or "guide".
+    if (fd.get("machines_form")) {
+      const tags: MachineTag[] = [];
+      for (const machine of MACHINES) {
+        const level = str(fd, `machine:${machine}`);
+        if (isMachineLevel(level)) tags.push({ machine, level });
+      }
+      await setMachineTags(id, tags);
+    }
   });
   if (!active) await run("DELETE FROM sessions WHERE user_id = ?", id);
   revalidatePath("/", "layout");

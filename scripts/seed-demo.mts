@@ -47,7 +47,8 @@ await db.transaction(async (q) => {
   const FIRST = ["Noa", "Amit", "Yael", "Itai", "Maya", "Omer", "Shira", "Yonatan", "Tamar", "Eitan", "Roni", "Daniel", "Lior", "Ariel", "Hila", "Nadav", "Talia", "Gal", "Ido", "Michal", "Yuval", "Adi", "Ofek", "Shaked", "Ella", "Ben"];
   const LAST = ["Levi", "Cohen", "Mizrahi", "Peretz", "Biton", "Friedman", "Avraham", "Shapiro", "Katz", "Dahan", "Golan", "Azulay", "Ben-David", "Segal", "Weiss", "Harel"];
   const SUBTEAMS = ["Mechanical", "Mechanical", "Mechanical", "CAD", "CAD", "Robot software", "Robot software", "Applications"];
-  const EXTRA_TEAMS = ["Strategy", "Electronics", "Drive team", "Media", "Community outreach"];
+  const EXTRA_TEAMS = ["Strategy", "Scouting", "Electronics", "Drive team", "Pit", "Media", "Community outreach"];
+  const MACHINES = ["CNC", "Lathe", "Wood Laser", "Metal Laser", "Bender"];
   const SUBJECTS = ["Physics", "Computer Science", "Chemistry", "Biology", "Electronics", "Biotechnology", "Economics", "Literature", "Arts"];
   const REASONS = ["Exam tomorrow", "Family event", "Sick", "Doctor appointment", "Youth movement activity", "Matriculation exam prep", "Trip with class"];
   const LATE_NOTES = ["After tutoring", "Bus is late", "Dentist first", "After basketball practice"];
@@ -109,6 +110,11 @@ await db.transaction(async (q) => {
     if (rand() < 0.45) extras.add(pick(EXTRA_TEAMS));
     if (rand() < 0.2) extras.add(pick(EXTRA_TEAMS));
     for (const team of extras) await insertTeam(id, team);
+    // Some students know the workshop machines, a few can teach them (picked by id, so the other demo data stays the same).
+    for (const [k, machine] of MACHINES.entries()) {
+      const v = (id * 7 + k * 11) % 10;
+      if (v < 4) await q.query("INSERT INTO member_machines (user_id, machine, level) VALUES ($1, $2, $3)", [id, machine, v === 0 ? "guide" : "capable"]);
+    }
     // Reliability: most members come most of the time; a couple are struggling.
     const reliability = login(email) ? 0.9 : rand() < 0.15 ? 0.45 + rand() * 0.2 : 0.75 + rand() * 0.23;
     members.push({ id, reliability, punctual: 0.75 + rand() * 0.2 });

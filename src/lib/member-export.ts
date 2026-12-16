@@ -1,7 +1,7 @@
 import { summarize, summaryFor } from "./attendance";
 import { all } from "./db";
 import { meetingsBetween } from "./meetings";
-import { NOT_SET, listStudents, type Member } from "./members";
+import { NOT_SET, listStudents, machineTagLabel, type Member } from "./members";
 import { today, type Period } from "./periods";
 import { hoursByUser } from "./visits";
 
@@ -19,6 +19,7 @@ export const EXPORT_GROUPS: { title: string; columns: ExportColumn[] }[] = [
       { key: "grade", label: "Grade", on: true },
       { key: "subteam", label: "Subteam", on: true },
       { key: "teams", label: "Extra teams" },
+      { key: "machines", label: "Machines" },
       { key: "subjects", label: "School subjects", on: true },
       { key: "birthday", label: "Birthday" },
       { key: "joined", label: "Joined" },
@@ -111,6 +112,8 @@ export async function buildMemberExport(keys: string[], filters: ExportFilters, 
         return cell(m.subteam);
       case "teams":
         return cell(m.teams.join(", "));
+      case "machines":
+        return cell(m.machines.map(machineTagLabel).join(", "));
       case "subjects":
         return cell([m.subject_1, m.subject_2].filter(Boolean).join(", "));
       case "birthday":

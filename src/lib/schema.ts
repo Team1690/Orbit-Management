@@ -352,6 +352,16 @@ const MIGRATIONS: string[] = [
   ALTER TABLE rides DROP CONSTRAINT IF EXISTS rides_kind_check;
   ALTER TABLE rides ADD CONSTRAINT rides_kind_check CHECK (kind IN ('driver', 'passenger', 'waiting', 'bus_1', 'bus_70'));
   `,
+
+  // 18: machine tags: who can use each workshop machine ("capable") and who can also teach it ("guide").
+  `
+  CREATE TABLE member_machines (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    machine TEXT NOT NULL,
+    level   TEXT NOT NULL CHECK (level IN ('capable', 'guide')),
+    PRIMARY KEY (user_id, machine)
+  );
+  `,
 ];
 
 /** Lock id shared by every app instance, so only one of them migrates at a time. */

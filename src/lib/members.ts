@@ -30,6 +30,8 @@ export type Member = {
   teams: string[];
   /** Main subteams: a mentor can have several; a student has at most one (their `subteam`). */
   subteams: string[];
+  /** Machine tags, in MACHINES order: at most one level per machine. */
+  machines: MachineTag[];
   has_password: number;
   invite_expires_at: string | null;
   created_at: string;
@@ -38,12 +40,28 @@ export type Member = {
 const MEMBER_COLUMNS = `id, name, email, role, active, lead_mentor, subteam_lead, staff_alerts, phone, grade, subteam, subject_1, subject_2, birthday, joined_year,
   shirt_size, parent_name, parent_phone, medical_notes, (password_hash IS NOT NULL)::int AS has_password, invite_expires_at, created_at,
   (SELECT string_agg(team, '|') FROM member_teams t WHERE t.user_id = users.id) AS teams,
-  (SELECT string_agg(subteam, '|') FROM mentor_subteams ms WHERE ms.user_id = users.id) AS mentor_subteams`;
+  (SELECT string_agg(subteam, '|') FROM mentor_subteams ms WHERE ms.user_id = users.id) AS mentor_subteams,
+  (SELECT string_agg(machine || ':' || level, '|') FROM member_machines mm WHERE mm.user_id = users.id) AS machines`;
 
 /** Every member belongs to one main subteam… */
 export const SUBTEAMS = ["CAD", "Mechanical", "Robot software", "Applications"];
 /** …and can also join any of these. */
-export const EXTRA_TEAMS = ["Strategy", "Electronics", "Drive team", "Media", "Community outreach"];
+export const EXTRA_TEAMS = ["Strategy", "Scouting", "Electronics", "Drive team", "Pit", "Media", "Community outreach"];
+
+/**
+ * Workshop machines a member can be tagged on: "Capable" (can use it on their own) or "Guide" (can also teach
+ * it). A guide counts as capable too: filtering by "CNC Capable" lists the CNC guides as well.
+ */
+export const MACHINES = ["CNC", "Lathe", "Wood Laser", "Metal Laser", "Bender"];
+export const MACHINE_LEVELS = { capable: "Capable", guide: "Guide" } as const;
+export type MachineLevel = keyof typeof MACHINE_LEVELS;
+export type MachineTag = { machine: string; level: MachineLevel };
+export const isMachineLevel = (v: string): v is MachineLevel => v in MACHINE_LEVELS;
+/** "CNC Guide". */
+export const machineTagLabel = (t: MachineTag) => `${t.machine} ${MACHINE_LEVELS[t.level]}`;
+/** Whether the member has that tag; a guide also has the machine's "capable" tag. */
+export const hasMachineTag = (m: Pick<Member, "machines">, machine: string, level: MachineLevel) =>
+  m.machines.some((t) => t.machine === machine && (level === "capable" || t.level === "guide"));
 export const GRADES = ["9", "10", "11", "12", "Alumni"];
 export const SHIRT_SIZES = ["XS", "S", "M", "L", "XL", "XXL"];
 /** A filter choice for members who left a field empty (no grade, subteam or shirt size). */
@@ -95,16 +113,43 @@ export function hasRoleBadge(m: RoleFlags) {
   return m.role !== "member" || !!m.subteam_lead;
 }
 
-type MemberRow = Omit<Member, "teams" | "subteams"> & { teams: string | null; mentor_subteams: string | null };
+type MemberRow = Omit<Member, "teams" | "subteams" | "machines"> & { teams: string | null; mentor_subteams: string | null; machines: string | null };
 
-function withTeams({ mentor_subteams, ...row }: MemberRow): Member {
+function parseMachines(value: string | null): MachineTag[] {
+  return (value ?? "")
+    .split("|")
+    .map((pair) => {
+      const [machine, level] = pair.split(":");
+      return { machine, level } as MachineTag;
+    })
+    .filter((t) => MACHINES.includes(t.machine) && isMachineLevel(t.level))
+    .sort((a, b) => MACHINES.indexOf(a.machine) - MACHINES.indexOf(b.machine));
+}
+
+function withTeams({ mentor_subteams, machines, ...row }: MemberRow): Member {
   const subteams =
     row.role === "mentor" && mentor_subteams
       ? mentor_subteams.split("|").sort((a, b) => SUBTEAMS.indexOf(a) - SUBTEAMS.indexOf(b))
       : row.subteam
         ? [row.subteam]
         : [];
-  return { ...row, subteams, teams: row.teams ? row.teams.split("|").sort((a, b) => EXTRA_TEAMS.indexOf(a) - EXTRA_TEAMS.indexOf(b)) : [] };
+  return {
+    ...row,
+    subteams,
+    teams: row.teams ? row.teams.split("|").sort((a, b) => EXTRA_TEAMS.indexOf(a) - EXTRA_TEAMS.indexOf(b)) : [],
+    machines: parseMachines(machines),
+  };
+}
+
+/** Replaces a member's machine tags (machines not in the list are left out). */
+export async function setMachineTags(userId: number, tags: MachineTag[]) {
+  await run("DELETE FROM member_machines WHERE user_id = ?", userId);
+  const seen = new Set<string>();
+  for (const t of tags) {
+    if (!MACHINES.includes(t.machine) || !isMachineLevel(t.level) || seen.has(t.machine)) continue;
+    seen.add(t.machine);
+    await run("INSERT INTO member_machines (user_id, machine, level) VALUES (?, ?, ?)", userId, t.machine, t.level);
+  }
 }
 
 /** A mentor's main subteams (anyone else gets none here: students keep theirs in users.subteam). */

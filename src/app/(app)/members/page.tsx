@@ -3,12 +3,13 @@ import Link from "next/link";
 import { AutoRefresh } from "@/components/client";
 import { ClockIcon, CopyIcon, PlusIcon } from "@/components/icons";
 import { ExcuseButton, LeaveTag } from "@/components/leave-request";
+import { MachineBadges } from "@/components/member-fields";
 import { Avatar, Badge, Card, Empty, PageHeader } from "@/components/ui";
 import { summarize, summaryFor } from "@/lib/attendance";
 import { requireStaff } from "@/lib/auth";
 import { fmtHours, fmtTime, pct } from "@/lib/format";
 import { meetingsBetween } from "@/lib/meetings";
-import { EXTRA_TEAMS, GRADES, SUBTEAMS, listMembers, roleLabel, type Member } from "@/lib/members";
+import { EXTRA_TEAMS, GRADES, MACHINES, MACHINE_LEVELS, SUBTEAMS, hasMachineTag, isMachineLevel, listMembers, roleLabel, type Member } from "@/lib/members";
 import { currentPeriod, today } from "@/lib/periods";
 import { hoursByUser, presentNow } from "@/lib/visits";
 
@@ -43,6 +44,9 @@ export default async function MembersPage({ searchParams }: PageProps<"/members"
   const q = typeof sp.q === "string" ? sp.q.trim().toLowerCase() : "";
   const subteam = typeof sp.subteam === "string" ? sp.subteam : "";
   const filter = typeof sp.filter === "string" ? sp.filter : "";
+  // A machine tag, "CNC:guide". "…:capable" also lists that machine's guides.
+  const [tagMachine = "", tagLevel = ""] = typeof sp.tag === "string" ? sp.tag.split(":") : [];
+  const tag = MACHINES.includes(tagMachine) && isMachineLevel(tagLevel) ? `${tagMachine}:${tagLevel}` : "";
   const sort = typeof sp.sort === "string" && SORTS.some((o) => o.value === sp.sort) ? sp.sort : "";
 
   const period = await currentPeriod();
@@ -60,6 +64,7 @@ export default async function MembersPage({ searchParams }: PageProps<"/members"
     if (filter === "here" && !here.has(m.id)) return false;
     if (filter === "not_joined" && m.has_password) return false;
     if (subteam && !m.subteams.includes(subteam) && !m.teams.includes(subteam)) return false;
+    if (tag && isMachineLevel(tagLevel) && !hasMachineTag(m, tagMachine, tagLevel)) return false;
     if (q && !`${m.name} ${m.email} ${m.phone ?? ""}`.toLowerCase().includes(q)) return false;
     return true;
   });
@@ -82,6 +87,7 @@ export default async function MembersPage({ searchParams }: PageProps<"/members"
     const p = new URLSearchParams();
     if (q) p.set("q", q);
     if (subteam) p.set("subteam", subteam);
+    if (tag) p.set("tag", tag);
     if (filter) p.set("filter", filter);
     if (value) p.set("sort", value);
     return `/members${p.size ? `?${p}` : ""}`;
@@ -130,6 +136,19 @@ export default async function MembersPage({ searchParams }: PageProps<"/members"
             ))}
           </optgroup>
         </select>
+        <select name="tag" defaultValue={tag} className="input sm:w-auto" aria-label="Machine">
+          <option value="">All machines</option>
+          {MACHINES.map((machine) => (
+            <optgroup key={machine} label={machine}>
+              {Object.entries(MACHINE_LEVELS).map(([level, label]) => (
+                <option key={level} value={`${machine}:${level}`}>
+                  {machine} {label}
+                  {level === "capable" ? " (and guides)" : ""}
+                </option>
+              ))}
+            </optgroup>
+          ))}
+        </select>
         <select name="filter" defaultValue={filter} className="input sm:w-auto">
           {FILTERS.map((f) => (
             <option key={f.value} value={f.value}>
@@ -144,7 +163,7 @@ export default async function MembersPage({ searchParams }: PageProps<"/members"
             </option>
           ))}
         </select>
-        <button className="btn btn-secondary">Apply</button>
+        <button className="btn btn-secondary col-span-2 sm:col-span-1">Apply</button>
       </form>
 
       {askingToLeave.length > 0 && (
@@ -216,6 +235,11 @@ export default async function MembersPage({ searchParams }: PageProps<"/members"
                               {!m.has_password && <Badge tone="yellow">No password</Badge>}
                               {!m.active && <Badge>Inactive</Badge>}
                             </span>
+                            {m.machines.length > 0 && (
+                              <span className="mt-1 flex flex-wrap gap-1">
+                                <MachineBadges tags={m.machines} />
+                              </span>
+                            )}
                             {/* Phones hide the Subteam and Grade columns, so show them here. */}
                             <span className="block text-xs text-slate-500 md:hidden">
                               {[m.subteams.join(", "), m.grade && (m.grade === "Alumni" ? "Alumni" : `Grade ${m.grade}`)].filter(Boolean).join(" · ")}

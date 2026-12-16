@@ -5,7 +5,7 @@ import { updateMember } from "@/actions/members";
 import { ActionForm, SubmitButton } from "@/components/client";
 import { Card, Field, PageHeader } from "@/components/ui";
 import { requireStaff } from "@/lib/auth";
-import { SubjectInputs, SubteamCheckboxes, SubteamSelect, TeamCheckboxes } from "@/components/member-fields";
+import { MachineTagFields, SubjectInputs, SubteamCheckboxes, SubteamSelect, TeamCheckboxes } from "@/components/member-fields";
 import { GRADES, SHIRT_SIZES, getMember, roleChoice, roleLabel } from "@/lib/members";
 
 export const metadata: Metadata = { title: "Edit member" };
@@ -74,6 +74,7 @@ export default async function EditMemberPage({ params }: PageProps<"/members/[id
             </Field>
           )}
           <TeamCheckboxes selected={m.teams} className="sm:col-span-2" />
+          <MachineTagFields selected={m.machines} className="sm:col-span-2" />
           <SubjectInputs subject1={m.subject_1} subject2={m.subject_2} className="sm:col-span-2" />
           <Field label="Phone">
             <input name="phone" type="tel" defaultValue={m.phone ?? ""} className="input" />
