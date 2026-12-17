@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { changePassword } from "@/actions/auth";
 import { updateMyProfile } from "@/actions/members";
-import { setStaffAlerts } from "@/actions/push";
+import { setStaffAlerts, setSubteamAlerts } from "@/actions/push";
 import { addAbsence, deleteAbsence } from "@/actions/absences";
 import { ActionForm, ConfirmButton, SubmitButton } from "@/components/client";
 import { Avatar, Badge, Card, Field } from "@/components/ui";
@@ -87,6 +87,21 @@ export default async function ProfilePage() {
             RSVP reminders and meeting reminders on this device{m.role === "captain" ? ", plus captain alerts" : ""}.
           </p>
           <PushToggle publicKey={await vapidPublicKey()} what="reminders" />
+          {m.role === "member" && !!m.subteam_lead && (
+            <form action={setSubteamAlerts} className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
+              <input type="hidden" name="on" value={m.subteam_alerts ? "0" : "1"} />
+              <div className="min-w-0 flex-1 text-sm">
+                <div className="font-medium text-slate-900">Subteam alerts: {m.subteam_alerts ? "on" : "off"}</div>
+                <div className="text-slate-500">
+                  A notification when someone in {m.subteam ?? "your subteam"} answers Can&apos;t come, Late or Leaving early, for a meeting
+                  your subteam or the whole team is invited to. Notifications have to be on for this device (above).
+                </div>
+              </div>
+              <SubmitButton className={`btn btn-sm ${m.subteam_alerts ? "btn-secondary" : "btn-primary"}`} pendingText="…">
+                {m.subteam_alerts ? "Turn off" : "Turn on"}
+              </SubmitButton>
+            </form>
+          )}
         </Card>
       )}
 

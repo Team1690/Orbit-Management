@@ -5,6 +5,8 @@ import { applyAbsence, removeAbsence, type Absence } from "@/lib/absences";
 import { requireUser } from "@/lib/auth";
 import { one, run } from "@/lib/db";
 import { DATE_RE, str, type FormState } from "@/lib/forms";
+import { getMember } from "@/lib/members";
+import { notifySubteamLeadsOfAbsence } from "@/lib/subteam-alerts";
 import { today } from "@/lib/periods";
 import { addDays } from "@/lib/timeutil";
 
@@ -30,8 +32,11 @@ export async function addAbsence(_: FormState, fd: FormData): Promise<FormState>
     reason,
     createdAt,
   );
-  const answered = await applyAbsence({ id, user_id: user.id, start_date: start, end_date: end, reason, created_at: createdAt }, true);
+  const meetings = await applyAbsence({ id, user_id: user.id, start_date: start, end_date: end, reason, created_at: createdAt }, true);
+  const me = await getMember(user.id);
+  if (me) await notifySubteamLeadsOfAbsence(meetings, me, { start_date: start, end_date: end, reason });
   revalidatePath("/", "layout");
+  const answered = meetings.length;
   return {
     message: answered
       ? `Saved. You're marked "Can't come" for ${answered} meeting${answered === 1 ? "" : "s"}, and for any added in those dates.`

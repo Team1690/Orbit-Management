@@ -14,6 +14,8 @@ export type Member = {
   subteam_lead: number;
   /** For lead mentors: whether they get the captains' alerts (1, the default) or only meeting reminders. */
   staff_alerts: number;
+  /** For subteam leads: a notification when someone in their subteam can't come, will be late or leaves early (off by default). */
+  subteam_alerts: number;
   phone: string | null;
   grade: string | null;
   subteam: string | null;
@@ -37,7 +39,7 @@ export type Member = {
   created_at: string;
 };
 
-const MEMBER_COLUMNS = `id, name, email, role, active, lead_mentor, subteam_lead, staff_alerts, phone, grade, subteam, subject_1, subject_2, birthday, joined_year,
+const MEMBER_COLUMNS = `id, name, email, role, active, lead_mentor, subteam_lead, staff_alerts, subteam_alerts, phone, grade, subteam, subject_1, subject_2, birthday, joined_year,
   shirt_size, parent_name, parent_phone, medical_notes, (password_hash IS NOT NULL)::int AS has_password, invite_expires_at, created_at,
   (SELECT string_agg(team, '|') FROM member_teams t WHERE t.user_id = users.id) AS teams,
   (SELECT string_agg(subteam, '|') FROM mentor_subteams ms WHERE ms.user_id = users.id) AS mentor_subteams,
@@ -52,7 +54,7 @@ export const EXTRA_TEAMS = ["Strategy", "Scouting", "Electronics", "Drive team",
  * Workshop machines a member can be tagged on: "Capable" (can use it on their own) or "Guide" (can also teach
  * it). A guide counts as capable too: filtering by "CNC Capable" lists the CNC guides as well.
  */
-export const MACHINES = ["CNC", "Lathe", "Wood Laser", "Metal Laser", "Bender"];
+export const MACHINES = ["CNC", "Lathe", "Wood Laser", "Metal Laser", "Bender", "G-Code"];
 export const MACHINE_LEVELS = { capable: "Capable", guide: "Guide" } as const;
 export type MachineLevel = keyof typeof MACHINE_LEVELS;
 export type MachineTag = { machine: string; level: MachineLevel };

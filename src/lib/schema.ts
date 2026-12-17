@@ -362,6 +362,12 @@ const MIGRATIONS: string[] = [
     PRIMARY KEY (user_id, machine)
   );
   `,
+
+  // 19: subteam leads can turn on a notification for when someone in their subteam answers Can't come,
+  // Late or Leaving early (see subteam-alerts.ts). Off until they turn it on in Profile.
+  `
+  ALTER TABLE users ADD COLUMN subteam_alerts INTEGER NOT NULL DEFAULT 0;
+  `,
 ];
 
 /** Lock id shared by every app instance, so only one of them migrates at a time. */

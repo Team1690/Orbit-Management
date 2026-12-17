@@ -24,13 +24,13 @@ async function meetingsFor(a: Absence, now: Date) {
   return meetings.filter((m) => expected.get(m.id)?.has(a.user_id));
 }
 
-/** Answers "Can't come" for the absence's meetings; `replace` also overwrites answers already given. Returns how many. */
+/** Answers "Can't come" for the absence's meetings; `replace` also overwrites answers already given. Returns the meetings answered. */
 export async function applyAbsence(a: Absence, replace: boolean, now = new Date()) {
-  let answered = 0;
+  const answered: Meeting[] = [];
   for (const m of await meetingsFor(a, now)) {
     if (!replace && (await all("SELECT 1 FROM rsvps WHERE meeting_id = ? AND user_id = ?", m.id, a.user_id)).length) continue;
     await setRsvp(m.id, a.user_id, "no", a.reason, null, null, a.id);
-    answered += 1;
+    answered.push(m);
   }
   return answered;
 }

@@ -29,6 +29,14 @@ export async function setStaffAlerts(fd: FormData) {
   revalidatePath("/profile");
 }
 
+/** Subteam leads: turn on or off the notification when someone in their subteam can't come, is late or leaves early. */
+export async function setSubteamAlerts(fd: FormData) {
+  const me = await requireUser();
+  if (me.role !== "member" || !me.subteam_lead) return;
+  await run("UPDATE users SET subteam_alerts = ? WHERE id = ?", fd.get("on") === "1", me.id);
+  revalidatePath("/profile");
+}
+
 /** Sends a test to the caller's own devices. */
 export async function sendTestPush() {
   const me = await requireUser();

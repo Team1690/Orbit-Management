@@ -9,6 +9,7 @@ import { LATE_BY_OPTIONS } from "@/lib/late-by";
 import { getMeeting, meetingWindow, rsvpDeadline, setRsvp, type Rsvp, type RsvpResponse } from "@/lib/meetings";
 import { getMember } from "@/lib/members";
 import { getSettings } from "@/lib/settings";
+import { notifySubteamLeads } from "@/lib/subteam-alerts";
 
 export async function respondRsvp(_: FormState, fd: FormData): Promise<FormState> {
   const user = await requireUser();
@@ -39,7 +40,19 @@ export async function respondRsvp(_: FormState, fd: FormData): Promise<FormState
 
   const leavingEarly = response !== "no" && fd.get("leave_early") ? str(fd, "leave_note").slice(0, 200) : null;
   if (leavingEarly === "") return { error: "Say briefly why you're leaving early (and when)." };
-  await setRsvp(meeting.id, user.id, response, response === "yes" ? null : note, response === "late" ? lateBy : null, null, null, leavingEarly);
+  const before = await one<Pick<Rsvp, "response" | "note" | "late_by_min" | "leaving_early">>(
+    "SELECT response, note, late_by_min, leaving_early FROM rsvps WHERE meeting_id = ? AND user_id = ?",
+    meeting.id,
+    user.id,
+  );
+  const after = {
+    response,
+    note: response === "yes" ? null : note,
+    late_by_min: response === "late" ? lateBy : null,
+    leaving_early: leavingEarly,
+  };
+  await setRsvp(meeting.id, user.id, response, after.note, after.late_by_min, null, null, leavingEarly);
+  if (me.role !== "mentor") await notifySubteamLeads(meeting, me, before ?? null, after);
   revalidatePath("/", "layout");
   return { message: "Thanks, your answer was saved." };
 }
