@@ -35,11 +35,14 @@ function MeetingFlags({ m }: { m: Meeting }) {
   );
 }
 
-export default async function MeetingsPage() {
+export default async function MeetingsPage({ searchParams }: PageProps<"/meetings">) {
   await requireStaff();
   await runTick();
   const { schedule_days_ahead } = await getSettings();
   const t = today();
+  // ?date=YYYY-MM-DD (the Calendar's + button) fills in the one-off meeting's date.
+  const { date } = await searchParams;
+  const newDate = typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : null;
   const now = new Date();
   const students = await listStudents();
   const upcoming = (await meetingsBetween(t, addDays(t, schedule_days_ahead))).filter((m) => meetingWindow(m).end > now);
@@ -278,61 +281,63 @@ export default async function MeetingsPage() {
             </ActionForm>
           </Card>
 
-          <Card title="One-off meeting">
-            <ActionForm action={createMeeting} className="grid grid-cols-2 gap-3">
-              <Field label="Title" className="col-span-2">
-                <input name="title" placeholder="e.g. Saturday build day" required className="input" />
-              </Field>
-              <Field label="Date" className="col-span-2">
-                <input name="date" type="date" defaultValue={t} required className="input" />
-              </Field>
-              <Field label="Start">
-                <TimeInput name="start_time" defaultValue="10:00" required />
-              </Field>
-              <Field label="End">
-                <TimeInput name="end_time" defaultValue="16:00" required />
-              </Field>
-              <label className="col-span-2 flex items-center gap-2 text-sm">
-                <input type="checkbox" name="mandatory" defaultChecked className="size-4" /> Attendance required
-              </label>
-              <label className="col-span-2 flex items-center gap-2 text-sm">
-                <input type="checkbox" name="rsvp" defaultChecked className="size-4" /> Ask members to RSVP
-              </label>
-              <label className="col-span-2 flex items-start gap-2 text-sm">
-                <input type="checkbox" name="no_checkin"  className="mt-0.5 size-4" />
-                <span>
-                  No check-in needed
-                  <span className="block text-xs text-slate-500">
-                    Everyone who answers Coming or Late counts as present and gets the meeting's hours; nobody scans in.
+          <div id="new-meeting" className="scroll-mt-20">
+            <Card title="One-off meeting" className={newDate ? "ring-2 ring-brand-500" : ""}>
+              <ActionForm action={createMeeting} className="grid grid-cols-2 gap-3">
+                <Field label="Title" className="col-span-2">
+                  <input name="title" placeholder="e.g. Saturday build day" required autoFocus={!!newDate} className="input" />
+                </Field>
+                <Field label="Date" className="col-span-2">
+                  <input name="date" type="date" defaultValue={newDate ?? t} required className="input" />
+                </Field>
+                <Field label="Start">
+                  <TimeInput name="start_time" defaultValue="10:00" required />
+                </Field>
+                <Field label="End">
+                  <TimeInput name="end_time" defaultValue="16:00" required />
+                </Field>
+                <label className="col-span-2 flex items-center gap-2 text-sm">
+                  <input type="checkbox" name="mandatory" defaultChecked className="size-4" /> Attendance required
+                </label>
+                <label className="col-span-2 flex items-center gap-2 text-sm">
+                  <input type="checkbox" name="rsvp" defaultChecked className="size-4" /> Ask members to RSVP
+                </label>
+                <label className="col-span-2 flex items-start gap-2 text-sm">
+                  <input type="checkbox" name="no_checkin"  className="mt-0.5 size-4" />
+                  <span>
+                    No check-in needed
+                    <span className="block text-xs text-slate-500">
+                      Everyone who answers Coming or Late counts as present and gets the meeting's hours; nobody scans in.
+                    </span>
                   </span>
-                </span>
-              </label>
-              <label className="col-span-2 flex items-start gap-2 text-sm">
-                <input type="checkbox" name="closed" className="mt-0.5 size-4" />
-                <span>
-                  Closed meeting
-                  <span className="block text-xs text-slate-500">Only the people invited see it. Unticked (the default), everyone sees it on their home screen and gets an FYI notification, quiet for those not invited.</span>
-                </span>
-              </label>
-              <label className="col-span-2 flex items-start gap-2 text-sm">
-                <input type="checkbox" name="rides" className="mt-0.5 size-4" />
-                <span>
-                  Rides home
-                  <span className="block text-xs text-slate-500">
-                    Students sign up in the Rides tab for how they&apos;re getting home: driving, a seat in someone&apos;s car, a bus or the waiting list for their area.
+                </label>
+                <label className="col-span-2 flex items-start gap-2 text-sm">
+                  <input type="checkbox" name="closed" className="mt-0.5 size-4" />
+                  <span>
+                    Closed meeting
+                    <span className="block text-xs text-slate-500">Only the people invited see it. Unticked (the default), everyone sees it on their home screen and gets an FYI notification, quiet for those not invited.</span>
                   </span>
-                </span>
-              </label>
-              <Field label="Reminder (hours before)" className="col-span-2" hint="Notifies everyone invited, except those who said they can't come. Leave empty for no reminder.">
-                <input name="reminder_hours" type="number" min={1} max={168} placeholder="e.g. 2" className="input" />
-              </Field>
-              <AudiencePicker students={students} selected={null} allowNone className="col-span-2" />
-              <VolunteerFields className="col-span-2" />
-              <div className="col-span-2">
-                <SubmitButton className="btn btn-primary w-full">Create meeting</SubmitButton>
-              </div>
-            </ActionForm>
-          </Card>
+                </label>
+                <label className="col-span-2 flex items-start gap-2 text-sm">
+                  <input type="checkbox" name="rides" className="mt-0.5 size-4" />
+                  <span>
+                    Rides home
+                    <span className="block text-xs text-slate-500">
+                      Students sign up in the Rides tab for how they&apos;re getting home: driving, a seat in someone&apos;s car, a bus or the waiting list for their area.
+                    </span>
+                  </span>
+                </label>
+                <Field label="Reminder (hours before)" className="col-span-2" hint="Notifies everyone invited, except those who said they can't come. Leave empty for no reminder.">
+                  <input name="reminder_hours" type="number" min={1} max={168} placeholder="e.g. 2" className="input" />
+                </Field>
+                <AudiencePicker students={students} selected={null} allowNone className="col-span-2" />
+                <VolunteerFields className="col-span-2" />
+                <div className="col-span-2">
+                  <SubmitButton className="btn btn-primary w-full">Create meeting</SubmitButton>
+                </div>
+              </ActionForm>
+            </Card>
+          </div>
         </div>
       </div>
     </div>

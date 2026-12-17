@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { ChevronLeftIcon, ChevronRightIcon } from "@/components/icons";
+import { ChevronLeftIcon, ChevronRightIcon, PlusIcon } from "@/components/icons";
 import { Badge, Card, Empty, RsvpBadge } from "@/components/ui";
 import { audienceLabel, inAudience, parseAudience } from "@/lib/audience";
 import { isStaff, requireUser } from "@/lib/auth";
@@ -43,6 +43,11 @@ function monthTitle(date: string) {
 
 function href(view: View, date: string) {
   return `/calendar?view=${view}&date=${date}`;
+}
+
+/** The Meetings page's one-off meeting form, with this date filled in (captains and lead mentors). */
+function addMeetingHref(date: string) {
+  return `/meetings?date=${date}#new-meeting`;
 }
 
 /** Chip colours: cancelled struck through, open meetings green, optional gray, the rest blue. */
@@ -117,6 +122,16 @@ export default async function CalendarPage({ searchParams }: PageProps<"/calenda
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <h1 className="mr-auto text-xl font-bold tracking-tight sm:text-2xl">{title}</h1>
+          {view === "day" && seesAll && (
+            <Link
+              href={addMeetingHref(date)}
+              className="btn btn-primary btn-sm"
+              aria-label={`Add a one-off meeting on ${fmtDate(date)}`}
+              title="Add a one-off meeting on this day"
+            >
+              <PlusIcon width={16} height={16} />
+            </Link>
+          )}
           <Link href={href(view, prev)} className="btn btn-secondary btn-sm" aria-label="Previous">
             <ChevronLeftIcon width={16} height={16} />
           </Link>
@@ -232,7 +247,17 @@ export default async function CalendarPage({ searchParams }: PageProps<"/calenda
       {view === "day" &&
         ((byDate.get(date) ?? []).length === 0 ? (
           <Card>
-            <Empty>No meetings{seesAll ? "" : " for you"} on this day.</Empty>
+            <Empty>
+              No meetings{seesAll ? "" : " for you"} on this day.
+              {seesAll && (
+                <>
+                  {" "}
+                  <Link href={addMeetingHref(date)} className="link">
+                    Add a one-off meeting
+                  </Link>
+                </>
+              )}
+            </Empty>
           </Card>
         ) : (
           <ul className="space-y-3">
