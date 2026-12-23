@@ -5,11 +5,11 @@ import { AudiencePicker } from "@/components/audience-picker";
 import { ActionForm, ConfirmButton, Reveal, SubmitButton } from "@/components/client";
 import { Badge, Card, Empty, Field, PageHeader } from "@/components/ui";
 import { computeAttendance } from "@/lib/attendance";
-import { audienceLabel, inAudience, parseAudience } from "@/lib/audience";
+import { audienceLabel, audienceMember, inAudience, parseAudience } from "@/lib/audience";
 import { requireStaff } from "@/lib/auth";
 import { fmtDate, fmtTime, relativeDay } from "@/lib/format";
 import { APPLIES_LABEL, WEEKDAY_NAMES, listSchedule, meetingWindow, meetingsBetween, rsvpsFor, seasonKindOn, type Meeting } from "@/lib/meetings";
-import { listStudents } from "@/lib/members";
+import { listMembers } from "@/lib/members";
 import { today } from "@/lib/periods";
 import { getSettings } from "@/lib/settings";
 import { runTick } from "@/lib/tick";
@@ -44,15 +44,16 @@ export default async function MeetingsPage({ searchParams }: PageProps<"/meeting
   const { date } = await searchParams;
   const newDate = typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : null;
   const now = new Date();
-  const students = await listStudents();
+  const people = await listMembers();
+  const students = people.filter((p) => p.role !== "mentor");
   const upcoming = (await meetingsBetween(t, addDays(t, schedule_days_ahead))).filter((m) => meetingWindow(m).end > now);
   const slots = await slotsFor(upcoming.map((m) => m.id));
   const volunteers = await volunteersFor(upcoming.map((m) => m.id));
-  /** The students a meeting is for: its audience plus its volunteers. */
+  /** The people a meeting is for (mentors through their subteams): its audience plus its volunteers. */
   const expected = (m: Meeting) => {
     const audience = parseAudience(m.audience);
     const extra = new Set((volunteers.get(m.id) ?? []).map((v) => v.user_id));
-    return new Set(students.filter((s) => extra.has(s.id) || inAudience(audience, s)).map((s) => s.id));
+    return new Set(people.filter((s) => extra.has(s.id) || inAudience(audience, audienceMember(s))).map((s) => s.id));
   };
 
   const invited = new Map(upcoming.map((m) => [m.id, expected(m)]));

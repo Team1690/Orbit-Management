@@ -39,7 +39,8 @@ async function send(step: string, m: Meeting, to: number[] | "captains", payload
     console.error(`[orbit] RSVP ${step} push failed`, err);
     return 0;
   });
-  console.info(`[orbit] RSVP ${step} for meeting ${m.id}: sent to ${sent} device${sent === 1 ? "" : "s"}`);
+  const people = to === "captains" ? "" : `${to.length} ${to.length === 1 ? "person" : "people"}, `;
+  console.info(`[orbit] RSVP ${step} for meeting ${m.id}: ${people}sent to ${sent} device${sent === 1 ? "" : "s"}`);
 }
 
 export async function sendRsvpNotifications(now = new Date()) {
@@ -54,9 +55,12 @@ export async function sendRsvpNotifications(now = new Date()) {
       if (m.rsvp_closed_at || !(await claim("rsvp_closed_at", m, now))) continue;
       const missing = await notAnswered(m);
       if (missing.length === 0) continue;
-      const names = new Map((await all<{ id: number; name: string }>("SELECT id, name FROM users")).map((u) => [u.id, u.name]));
+      const users = new Map((await all<{ id: number; name: string; role: string }>("SELECT id, name, role FROM users")).map((u) => [u.id, u]));
+      const sortedNames = (ids: number[]) => nameList(ids.map((id) => users.get(id)?.name ?? "?").sort((a, b) => a.localeCompare(b)));
+      const students = missing.filter((id) => users.get(id)?.role !== "mentor");
+      const mentors = missing.filter((id) => users.get(id)?.role === "mentor");
       const title = `${missing.length} didn't answer · ${when}`;
-      const body = `No answer: ${nameList(missing.map((id) => names.get(id) ?? "?").sort((a, b) => a.localeCompare(b)))}.`;
+      const body = [students.length && `No answer: ${sortedNames(students)}.`, mentors.length && `Mentors: ${sortedNames(mentors)}.`].filter(Boolean).join(" ");
       await run("INSERT INTO alerts (kind, meeting_id, title, body, created_at) VALUES ('no_rsvp', ?, ?, ?, ?)", m.id, title, body, now.toISOString());
       await send("closed", m, "captains", { title, body, url: `/meetings/${m.id}`, tag: `no-rsvp-${m.id}` });
       continue;
@@ -96,8 +100,8 @@ export async function sendRsvpNotifications(now = new Date()) {
 }
 
 /**
- * Each meeting's own reminder, `reminder_hours` before the start, to everyone expected except those
- * who can't come, and to lead mentors (they follow every meeting, even with captain alerts off).
+ * Each meeting's own reminder, `reminder_hours` before the start, to everyone expected (mentors included)
+ * except those who can't come, and to lead mentors (they follow every meeting, even with captain alerts off).
  */
 export async function sendMeetingReminders(now = new Date()) {
   const today = localParts(now, (await getSettings()).timezone).date;
@@ -114,11 +118,7 @@ export async function sendMeetingReminders(now = new Date()) {
     if (left <= 0 || left > m.reminder_hours! * HOUR) continue;
     if (!(await claim("reminder_sent_at", m, now))) continue;
     const rows = (await computeAttendance([m])).get(m.id) ?? new Map();
-    // Mentors who volunteered for it get the reminder too.
-    const mentorVolunteers = (
-      await all<{ user_id: number }>("SELECT v.user_id FROM volunteers v JOIN users u ON u.id = v.user_id WHERE v.meeting_id = ? AND u.role = 'mentor'", m.id)
-    ).map((v) => v.user_id);
-    const to = [...new Set([...[...rows].filter(([, e]) => e.rsvp?.response !== "no").map(([id]) => id as number), ...leadMentors, ...mentorVolunteers])];
+    const to = [...new Set([...[...rows].filter(([, e]) => e.rsvp?.response !== "no").map(([id]) => id as number), ...leadMentors])];
     await send("meeting reminder", m, to, {
       title: `Reminder: ${m.title}`,
       body: `${relativeDay(m.date)} ${fmtTime(start)}–${fmtTime(end)}. See you there!`,

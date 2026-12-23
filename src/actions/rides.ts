@@ -77,7 +77,7 @@ async function afterChange(m: Meeting, me: SessionUser, before: Current, now: Fi
   revalidatePath("/", "layout");
 }
 
-const STUDENTS_ONLY = "Mentors can offer rides; the other choices are for students.";
+
 
 /** Driving: seats for students, the areas, and when (a time, or empty = when the workshop closes). */
 export async function driveRide(_: FormState, fd: FormData): Promise<FormState> {
@@ -104,7 +104,6 @@ export async function rideWith(_: FormState, fd: FormData): Promise<FormState> {
   const c = await context(fd);
   if ("error" in c) return { error: c.error };
   const { user, m } = c;
-  if (user.role === "mentor") return { error: STUDENTS_ONLY };
   const driverId = Number(fd.get("driver_id"));
   if (driverId === user.id) return { error: "That's your own car." };
   const before = await currentRide(m.id, user.id);
@@ -130,7 +129,6 @@ export async function takeBus(_: FormState, fd: FormData): Promise<FormState> {
   const c = await context(fd);
   if ("error" in c) return { error: c.error };
   const { user, m } = c;
-  if (user.role === "mentor") return { error: STUDENTS_ONLY };
   const bus = str(fd, "bus");
   if (!(bus in BUS_ROUTES)) return { error: "Pick a bus route." };
   const before = await currentRide(m.id, user.id);
@@ -145,7 +143,6 @@ export async function waitForRide(_: FormState, fd: FormData): Promise<FormState
   const c = await context(fd);
   if ("error" in c) return { error: c.error };
   const { user, m } = c;
-  if (user.role === "mentor") return { error: STUDENTS_ONLY };
   const area = str(fd, "area");
   if (!RIDE_AREAS.includes(area)) return { error: "Pick your area." };
   const before = await currentRide(m.id, user.id);

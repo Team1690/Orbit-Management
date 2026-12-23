@@ -12,7 +12,7 @@ import { VisitRow } from "@/components/visit-row";
 import { computeAttendance, summarize, summaryFor } from "@/lib/attendance";
 import { canCheckOutSelf, requireUser } from "@/lib/auth";
 import { firstName, fmtDate, fmtDay, fmtDuration, fmtHours, fmtTime, pct, relativeDay } from "@/lib/format";
-import { audienceLabel, inAudience, parseAudience } from "@/lib/audience";
+import { audienceLabel, audienceMember, inAudience, parseAudience } from "@/lib/audience";
 import { meetingWindow, meetingsBetween, openRsvpMeetings, rsvpDeadline, rsvpsFor, type Meeting } from "@/lib/meetings";
 import { getMember } from "@/lib/members";
 import { mentorPlan } from "@/lib/mentors";
@@ -52,8 +52,8 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
   const publicKey = await vapidPublicKey();
   const me = await getMember(user.id);
   const volunteered = await volunteeredMeetingIds(user.id);
-  /** Meetings this member is expected at (the whole team, one of their teams, picked by name, or volunteered). */
-  const forMe = (m: Meeting) => !!me && (volunteered.has(m.id) || inAudience(parseAudience(m.audience), me));
+  /** Meetings this member is expected at (the whole team, one of their teams, picked by name, or volunteered). A mentor's every subteam counts. */
+  const forMe = (m: Meeting) => !!me && (volunteered.has(m.id) || inAudience(parseAudience(m.audience), audienceMember(me)));
   const volunteerRequests = me ? await requestsFor(me) : [];
   const rsvpMeetings = (await openRsvpMeetings()).filter(forMe);
   const myRsvps = new Map((await rsvpsFor(rsvpMeetings.map((m) => m.id))).filter((r) => r.user_id === user.id).map((r) => [r.meeting_id, r]));
@@ -79,8 +79,8 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
   const visits = await recentVisits(user.id, 5);
 
   const mentor = user.role === "mentor";
-  // Today's meeting with rides home: how this student is getting home (not asked of those who can't come).
-  const rideMeeting = mentor ? undefined : (await rideMeetings()).find((m) => m.date === t && (user.role === "captain" || forMe(m) || !!m.open_to_all));
+  // Today's meeting with rides home: how this person is getting home (not asked of those who can't come).
+  const rideMeeting = (await rideMeetings()).find((m) => m.date === t && (user.role === "captain" || forMe(m) || !!m.open_to_all));
   const rideNotComing = rideMeeting ? (await rsvpsFor([rideMeeting.id])).some((r) => r.user_id === user.id && r.response === "no") : true;
   const rides = rideMeeting && !rideNotComing ? await ridesFor(rideMeeting.id) : [];
   const myRide = rideSummary(
@@ -211,11 +211,11 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
           ) : (
             <ul className="divide-y divide-slate-100">
               {myVisits.map((v) => (
-                <li key={`${v.date}-${v.kind}-${v.slotId ?? v.changeId}`} className="flex items-center justify-between py-2.5 text-sm">
+                <li key={`${v.date}-${v.kind}-${v.slotId ?? v.periodId ?? v.changeId}`} className="flex items-center justify-between py-2.5 text-sm">
                   <span className={v.skipped ? "text-slate-400 line-through" : ""}>
                     {relativeDay(v.date)} · {v.start}–{v.end}
                   </span>
-                  {v.skipped ? <Badge tone="red">Can&apos;t come</Badge> : v.kind === "extra" ? <Badge tone="blue">Extra visit</Badge> : null}
+                  {v.skipped ? <Badge tone="red">Can&apos;t come</Badge> : v.kind === "extra" ? <Badge tone="blue">Extra visit</Badge> : v.kind === "period" ? <Badge tone="purple">Helping {v.team ?? "all subteams"}</Badge> : null}
                 </li>
               ))}
             </ul>
@@ -237,7 +237,7 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
         >
           <ul className="space-y-2">
             {mentorsToday.map((e) => (
-              <li key={`${e.kind}-${e.slotId ?? e.changeId}`} className="flex items-center gap-3 text-sm">
+              <li key={`${e.kind}-${e.slotId ?? e.periodId ?? e.changeId}`} className="flex items-center gap-3 text-sm">
                 <Avatar name={e.name} size={30} />
                 <span className="flex-1">
                   <span className="font-medium">{e.name}</span>
@@ -300,7 +300,7 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
         );
       })}
 
-      {!mentor && rsvpMeetings.map((m) => {
+      {rsvpMeetings.map((m) => {
         const { start, end } = meetingWindow(m);
         const r = myRsvps.get(m.id);
         const deadline = rsvpDeadline(m, rsvp_close_hours);
@@ -321,29 +321,25 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
       })}
 
       {/* Disappears once reminders are on for this device; Profile keeps the switch. */}
-      {!mentor && <ReminderPrompt publicKey={publicKey} />}
+      <ReminderPrompt publicKey={publicKey} />
 
-      <div className={`grid gap-3 ${mentor ? "grid-cols-2" : "grid-cols-3"}`}>
+      <div className="grid grid-cols-3 gap-3">
         <Stat label="This week" value={fmtHours(weekHours.ms)} hint="hours" />
         <Stat label="Season" value={fmtHours(periodHours.ms)} hint={`hours · ${period.label}`} />
-        {!mentor && (
-          <Stat
-            label="Attendance"
-            value={pct(summary.rate)}
-            hint={`${summary.meetings} meetings`}
-            tone={summary.rate === null ? "default" : summary.rate >= 0.85 ? "good" : summary.rate >= 0.7 ? "warn" : "bad"}
-          />
-        )}
+        <Stat
+          label="Attendance"
+          value={pct(summary.rate)}
+          hint={`${summary.meetings} meetings`}
+          tone={summary.rate === null ? "default" : summary.rate >= 0.85 ? "good" : summary.rate >= 0.7 ? "warn" : "bad"}
+        />
       </div>
 
       <Card
         title="Coming up"
         actions={
-          !mentor && (
-            <Link href="/profile#absences" className="link text-sm">
-              Away? Plan an absence
-            </Link>
-          )
+          <Link href="/calendar#plan" className="link text-sm">
+            Away or late? Plan it
+          </Link>
         }
       >
         {upcoming.length === 0 ? (
@@ -366,13 +362,13 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
                       {!m.mandatory && " · optional"}
                     </div>
                   </div>
-                  {m.rsvp && !mentor && forMe(m) ? (
+                  {m.rsvp && forMe(m) ? (
                     <RsvpBadge
                       response={upcomingRsvps.get(m.id)?.response}
                       lateByMin={upcomingRsvps.get(m.id)?.late_by_min}
                       leavingEarly={upcomingRsvps.get(m.id)?.leaving_early}
                     />
-                  ) : !mentor && !forMe(m) ? (
+                  ) : !forMe(m) ? (
                     <span className="shrink-0 text-xs text-slate-400">{m.open_to_all ? "Open: come if you'd like" : "Not required for you"}</span>
                   ) : null}
                 </li>
@@ -382,7 +378,7 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
         )}
       </Card>
 
-      <Card title="My recent attendance" className={mentor ? "hidden" : ""}>
+      <Card title="My recent attendance">
         {past.length === 0 ? (
           <Empty>No past meetings yet.</Empty>
         ) : (

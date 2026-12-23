@@ -22,6 +22,8 @@ export async function saveSettings(_: FormState, fd: FormData): Promise<FormStat
   const selfCheckout = int(fd, "member_self_checkout_min");
   const remindEvery = int(fd, "checkout_remind_every_hours");
   const missedAfter = int(fd, "missed_checkout_hours");
+  const mentorRemind = int(fd, "mentor_reminder_hours");
+  const checkinEvery = int(fd, "checkin_remind_every_hours");
   const ridesAlert = int(fd, "rides_alert_hours");
   const ridesRemind = int(fd, "rides_remind_every_hours");
   const bus1 = str(fd, "bus_1_reminder");
@@ -46,6 +48,8 @@ export async function saveSettings(_: FormState, fd: FormData): Promise<FormStat
   if (selfCheckout === null || selfCheckout < 0 || selfCheckout > 240) return { error: "Members can check themselves out 0–240 minutes after the meeting ends." };
   if (remindEvery === null || remindEvery < 0 || remindEvery > 24) return { error: "Remind about check-outs every 1–24 hours, or 0 to turn it off." };
   if (missedAfter === null || missedAfter < 1 || missedAfter > 48) return { error: "Mark a missed check-out 1–48 hours after the meeting ends." };
+  if (mentorRemind === null || mentorRemind < 0 || mentorRemind > 24) return { error: "Remind mentors 1–24 hours before their visit, or 0 to turn it off." };
+  if (checkinEvery === null || checkinEvery < 0 || checkinEvery > 24) return { error: "Repeat the check-in reminder every 1–24 hours, or 0 for just one." };
   if (ridesAlert === null || ridesAlert < 0 || ridesAlert > 12) return { error: "Send who has no ride 1–12 hours before the meeting ends, or 0 to turn it off." };
   if (ridesRemind === null || ridesRemind < 0 || ridesRemind > 48) return { error: "Remind about signing up for a ride every 1–48 hours, or 0 to turn it off." };
   if (!TIME_RE.test(bus1) || !TIME_RE.test(bus70)) return { error: "Pick a reminder time for each bus route." };
@@ -64,6 +68,8 @@ export async function saveSettings(_: FormState, fd: FormData): Promise<FormStat
   await setSetting("member_self_checkout_min", selfCheckout);
   await setSetting("checkout_remind_every_hours", remindEvery);
   await setSetting("missed_checkout_hours", missedAfter);
+  await setSetting("mentor_reminder_hours", mentorRemind);
+  await setSetting("checkin_remind_every_hours", checkinEvery);
   await setSetting("rides_alert_hours", ridesAlert);
   await setSetting("rides_remind_every_hours", ridesRemind);
   await setSetting("bus_1_reminder", bus1);

@@ -13,7 +13,6 @@ import { addDays } from "@/lib/timeutil";
 /** A student's planned absence: every meeting in the range is answered "Can't come" with the reason. */
 export async function addAbsence(_: FormState, fd: FormData): Promise<FormState> {
   const user = await requireUser();
-  if (user.role === "mentor") return { error: "Mentors mark the days they can't come on the Mentors page." };
   const start = str(fd, "start_date");
   const end = str(fd, "end_date");
   const reason = str(fd, "reason").slice(0, 200);
@@ -34,7 +33,7 @@ export async function addAbsence(_: FormState, fd: FormData): Promise<FormState>
   );
   const meetings = await applyAbsence({ id, user_id: user.id, start_date: start, end_date: end, reason, created_at: createdAt }, true);
   const me = await getMember(user.id);
-  if (me) await notifySubteamLeadsOfAbsence(meetings, me, { start_date: start, end_date: end, reason });
+  if (me && me.role !== "mentor") await notifySubteamLeadsOfAbsence(meetings, me, { start_date: start, end_date: end, reason });
   revalidatePath("/", "layout");
   const answered = meetings.length;
   return {

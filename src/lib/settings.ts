@@ -20,6 +20,10 @@ export type Settings = {
   checkout_remind_every_hours: number;
   /** This many hours after the day's last meeting ends, anyone still checked in is marked "left without checking out". */
   missed_checkout_hours: number;
+  /** Mentors get a reminder this many hours before each visit they announced (0 = off). */
+  mentor_reminder_hours: number;
+  /** Mentors, and members who always arrive late to a weekly meeting, get "time to check in" when they're due and every this many hours after (0 = off). */
+  checkin_remind_every_hours: number;
   /** Hours before a rides meeting ends when captains and subteam leads get who has no ride home yet (0 = off). */
   rides_alert_hours: number;
   /** Students who said they're coming to a rides meeting but haven't signed up get a reminder this often (0 = off). */
@@ -40,6 +44,8 @@ export type Settings = {
   slack_webhook_url?: string;
   /** How many hours before each meeting the Slack summary is posted. */
   slack_lead_hours: number;
+  /** Mentors count at meetings from this date on (YYYY-MM-DD; set by migration 22); "" = always. */
+  mentors_expected_from: string;
   qr_secret: string;
   /** Lets a projector or TV show the check-in QR without a captain logging in. */
   display_key: string;
@@ -59,6 +65,8 @@ const DEFAULTS: Omit<Settings, "qr_secret" | "display_key"> = {
   member_self_checkout_min: 15,
   checkout_remind_every_hours: 1,
   missed_checkout_hours: 4,
+  mentor_reminder_hours: 3,
+  checkin_remind_every_hours: 1,
   rides_alert_hours: 2,
   rides_remind_every_hours: 12,
   bus_1_reminder: "20:10",
@@ -68,6 +76,7 @@ const DEFAULTS: Omit<Settings, "qr_secret" | "display_key"> = {
   flag_absences: 3,
   flag_lates: 3,
   slack_lead_hours: 2,
+  mentors_expected_from: "",
 };
 
 const NUMERIC = new Set([
@@ -84,6 +93,8 @@ const NUMERIC = new Set([
   "member_self_checkout_min",
   "checkout_remind_every_hours",
   "missed_checkout_hours",
+  "mentor_reminder_hours",
+  "checkin_remind_every_hours",
   "rides_alert_hours",
   "rides_remind_every_hours",
 ]);

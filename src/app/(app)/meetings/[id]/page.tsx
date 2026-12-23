@@ -49,7 +49,7 @@ export default async function MeetingPage({ params }: PageProps<"/meetings/[id]"
   const { late_grace_min } = await getSettings();
   const members = new Map((await listMembers({ includeInactive: true })).map((m) => [m.id, m]));
   const rows = [...((await computeAttendance([meeting])).get(id) ?? new Map<number, AttendanceEntry>())].sort(
-    ([a, ea], [b, eb]) => ORDER[ea.status] - ORDER[eb.status] || members.get(a)!.name.localeCompare(members.get(b)!.name),
+    ([a, ea], [b, eb]) => Number(ea.mentor) - Number(eb.mentor) || ORDER[ea.status] - ORDER[eb.status] || members.get(a)!.name.localeCompare(members.get(b)!.name),
   );
 
   const slots = (await slotsFor([id])).get(id) ?? [];
@@ -191,6 +191,11 @@ export default async function MeetingPage({ params }: PageProps<"/meetings/[id]"
                         <Link href={`/members/${userId}`} className="font-medium hover:underline">
                           {m.name}
                         </Link>
+                        {e.mentor && (
+                          <span className="ml-1.5">
+                            <Badge tone="purple">Mentor</Badge>
+                          </span>
+                        )}
                         {volunteerIds.has(userId) && (
                           <span className="ml-1.5">
                             <Badge tone="purple">Volunteer</Badge>

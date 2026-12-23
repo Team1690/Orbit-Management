@@ -36,6 +36,11 @@ export function inAudience(audience: Audience | null, member: { id: number; subt
   return member.teams.some((t) => audience.teams.includes(t));
 }
 
+/** Someone as inAudience should see them: every main subteam of a mentor counts, not just the first. */
+export function audienceMember(m: { id: number; subteam: string | null; teams: string[]; subteams: string[] }) {
+  return { id: m.id, subteam: m.subteam, teams: [...m.teams, ...m.subteams] };
+}
+
 /** "CAD, Strategy + 2 people", or null for the whole team. */
 export function audienceLabel(audience: Audience | null) {
   if (!audience) return null;

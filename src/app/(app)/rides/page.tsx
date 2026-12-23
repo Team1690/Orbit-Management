@@ -4,7 +4,7 @@ import { cancelRide, declineOffer, driveRide, rideWith, takeBus, waitForRide } f
 import { ActionForm, ConfirmButton, Reveal, SubmitButton } from "@/components/client";
 import { CarIcon } from "@/components/icons";
 import { Badge, CHIP_CLASS, Card, Empty, Field, PageHeader } from "@/components/ui";
-import { inAudience, parseAudience } from "@/lib/audience";
+import { audienceMember, inAudience, parseAudience } from "@/lib/audience";
 import { isStaff, requireUser } from "@/lib/auth";
 import { all } from "@/lib/db";
 import { fmtDate, relativeDay } from "@/lib/format";
@@ -214,13 +214,12 @@ export default async function RidesPage({ searchParams }: PageProps<"/rides">) {
   const user = await requireUser();
   const { m: wanted } = await searchParams;
   const me = await getMember(user.id);
-  const student = user.role !== "mentor";
   const staff = isStaff(user);
   const lead = user.role === "member" && !!me?.subteam_lead;
   const volunteered = await volunteeredMeetingIds(user.id);
-  // Mentors (who can drive) and captains see every rides meeting; members the ones they're invited to or open ones.
+  // Captains and lead mentors see every rides meeting; everyone else (mentors too) the ones they're invited to or open ones.
   const meetings = (await rideMeetings()).filter(
-    (x) => !student || user.role === "captain" || !!x.open_to_all || volunteered.has(x.id) || (!!me && inAudience(parseAudience(x.audience), me)),
+    (x) => staff || !!x.open_to_all || volunteered.has(x.id) || (!!me && inAudience(parseAudience(x.audience), audienceMember(me))),
   );
 
   if (meetings.length === 0) {
@@ -270,141 +269,108 @@ export default async function RidesPage({ searchParams }: PageProps<"/rides">) {
               <span className="block font-semibold">{relativeDay(x.date)}</span>
               <span className="block text-xs">
                 {x.start_time}–{x.end_time}
-                {student && (signedUp.has(x.id) ? " · signed up" : " · sign up")}
+                {signedUp.has(x.id) ? " · signed up" : " · sign up"}
               </span>
             </Link>
           ))}
         </nav>
       )}
 
-      {student ? (
-        <Card title="Your ride home">
-          {!mine ? (
-            <>
-              <p className="mb-4 text-sm text-slate-600">How are you getting home from this meeting? Pick one.</p>
-              <Choices m={m} cars={board.cars} mine={mine} busTimes={busTimes} />
-            </>
-          ) : (
-            <div className="space-y-3">
-              {mine.kind === "driver" && myCar && (
-                <>
-                  <div className="flex items-start gap-3">
-                    <CarIcon className="mt-0.5 shrink-0 text-brand-600" />
-                    <div>
-                      <div className="font-semibold">You&apos;re driving, leaving {leavingLabel(mine.leave_time)}</div>
-                      <div className="text-sm text-slate-600">
-                        To {rideAreas(mine).join(", ")} · {myCar.passengers.length} of {mine.seats} seats taken
-                      </div>
-                      <div className="mt-1 text-sm">{myCar.passengers.length ? `With you: ${names(myCar.passengers)}` : "Nobody has joined yet."}</div>
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    <Reveal label="Edit">
-                      <DriverForm m={m} current={mine} />
-                    </Reveal>
-                    <CancelRide
-                      m={m}
-                      label="Not driving"
-                      confirm={myCar.passengers.length ? `${names(myCar.passengers)} will need another ride. They'll get a message. Stop driving?` : undefined}
-                    />
-                  </div>
-                </>
-              )}
-              {mine.kind === "passenger" && myCar && (
+      <Card title="Your ride home">
+        {!mine ? (
+          <>
+            <p className="mb-4 text-sm text-slate-600">How are you getting home from this meeting? Pick one.</p>
+            <Choices m={m} cars={board.cars} mine={mine} busTimes={busTimes} />
+          </>
+        ) : (
+          <div className="space-y-3">
+            {mine.kind === "driver" && myCar && (
+              <>
                 <div className="flex items-start gap-3">
                   <CarIcon className="mt-0.5 shrink-0 text-brand-600" />
                   <div>
-                    <div className="font-semibold">Riding with {myCar.driver.name}</div>
+                    <div className="font-semibold">You&apos;re driving, leaving {leavingLabel(mine.leave_time)}</div>
                     <div className="text-sm text-slate-600">
-                      Leaving {leavingLabel(myCar.driver.leave_time)} · to {rideAreas(myCar.driver).join(", ")}
+                      To {rideAreas(mine).join(", ")} · {myCar.passengers.length} of {mine.seats} seats taken
                     </div>
-                    {myCar.passengers.length > 1 && (
-                      <div className="mt-1 text-sm">Also in the car: {names(myCar.passengers.filter((p) => p.user_id !== user.id))}</div>
-                    )}
-                    <div className="mt-1 text-xs text-slate-500">You&apos;ll get a reminder 30 minutes before you leave.</div>
+                    <div className="mt-1 text-sm">{myCar.passengers.length ? `With you: ${names(myCar.passengers)}` : "Nobody has joined yet."}</div>
                   </div>
                 </div>
-              )}
-              {mine.kind === "waiting" && (
-                <>
-                  <div className="font-semibold">On the waiting list for {mine.area}</div>
-                  {offers.length ? (
-                    <ul className="divide-y divide-slate-100 rounded-xl border border-brand-200 bg-brand-50/50 px-3">
-                      {offers.map((c) => (
-                        <li key={c.driver.user_id} className="py-2.5">
-                          <CarLine car={c} />
-                          <div className="mt-2 flex items-start gap-2">
-                            <JoinCar m={m} driverId={c.driver.user_id} label="Ride with them" />
-                            <ActionForm action={declineOffer}>
-                              <MeetingId m={m} />
-                              <input type="hidden" name="driver_id" value={c.driver.user_id} />
-                              <SubmitButton className="btn btn-ghost btn-sm" pendingText="…">
-                                No thanks
-                              </SubmitButton>
-                            </ActionForm>
-                          </div>
-                        </li>
-                      ))}
-                    </ul>
-                  ) : (
-                    <p className="text-sm text-slate-600">
-                      No {goingMyWay.length ? "other " : ""}driver going there has a free seat yet. You&apos;ll get a message when one signs up.
-                    </p>
-                  )}
-                </>
-              )}
-              {(mine.kind === "bus_1" || mine.kind === "bus_70") && (
-                <div>
-                  <div className="font-semibold">{BUS_ROUTES[mine.kind]}</div>
-                  <div className="text-sm text-slate-600">If you&apos;re still checked in at {busTimes[mine.kind]}, you&apos;ll get a reminder to go.</div>
-                </div>
-              )}
-
-              {mine.kind !== "driver" && (
                 <div className="flex flex-wrap gap-2">
-                  <Reveal label="Change">
-                    <div className="w-full rounded-xl border border-slate-200 p-3">
-                      <Choices m={m} cars={board.cars} mine={mine} busTimes={busTimes} />
-                    </div>
+                  <Reveal label="Edit">
+                    <DriverForm m={m} current={mine} />
                   </Reveal>
-                  <CancelRide m={m} label={mine.kind === "passenger" ? "Leave this car" : mine.kind === "waiting" ? "Leave the list" : "Undo"} />
+                  <CancelRide
+                    m={m}
+                    label="Not driving"
+                    confirm={myCar.passengers.length ? `${names(myCar.passengers)} will need another ride. They'll get a message. Stop driving?` : undefined}
+                  />
                 </div>
-              )}
-            </div>
-          )}
-        </Card>
-      ) : (
-        <Card title="Drive students home">
-          {mine?.kind === "driver" && myCar ? (
-            <div className="space-y-3">
+              </>
+            )}
+            {mine.kind === "passenger" && myCar && (
+              <div className="flex items-start gap-3">
+                <CarIcon className="mt-0.5 shrink-0 text-brand-600" />
+                <div>
+                  <div className="font-semibold">Riding with {myCar.driver.name}</div>
+                  <div className="text-sm text-slate-600">
+                    Leaving {leavingLabel(myCar.driver.leave_time)} · to {rideAreas(myCar.driver).join(", ")}
+                  </div>
+                  {myCar.passengers.length > 1 && (
+                    <div className="mt-1 text-sm">Also in the car: {names(myCar.passengers.filter((p) => p.user_id !== user.id))}</div>
+                  )}
+                  <div className="mt-1 text-xs text-slate-500">You&apos;ll get a reminder 30 minutes before you leave.</div>
+                </div>
+              </div>
+            )}
+            {mine.kind === "waiting" && (
+              <>
+                <div className="font-semibold">On the waiting list for {mine.area}</div>
+                {offers.length ? (
+                  <ul className="divide-y divide-slate-100 rounded-xl border border-brand-200 bg-brand-50/50 px-3">
+                    {offers.map((c) => (
+                      <li key={c.driver.user_id} className="py-2.5">
+                        <CarLine car={c} />
+                        <div className="mt-2 flex items-start gap-2">
+                          <JoinCar m={m} driverId={c.driver.user_id} label="Ride with them" />
+                          <ActionForm action={declineOffer}>
+                            <MeetingId m={m} />
+                            <input type="hidden" name="driver_id" value={c.driver.user_id} />
+                            <SubmitButton className="btn btn-ghost btn-sm" pendingText="…">
+                              No thanks
+                            </SubmitButton>
+                          </ActionForm>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-sm text-slate-600">
+                    No {goingMyWay.length ? "other " : ""}driver going there has a free seat yet. You&apos;ll get a message when one signs up.
+                  </p>
+                )}
+              </>
+            )}
+            {(mine.kind === "bus_1" || mine.kind === "bus_70") && (
               <div>
-                <div className="font-semibold">You&apos;re driving, leaving {leavingLabel(mine.leave_time)}</div>
-                <div className="text-sm text-slate-600">
-                  To {rideAreas(mine).join(", ")} · {myCar.passengers.length} of {mine.seats} seats taken
-                </div>
-                <div className="mt-1 text-sm">{myCar.passengers.length ? `With you: ${names(myCar.passengers)}` : "Nobody has joined yet."}</div>
+                <div className="font-semibold">{BUS_ROUTES[mine.kind]}</div>
+                <div className="text-sm text-slate-600">If you&apos;re still checked in at {busTimes[mine.kind]}, you&apos;ll get a reminder to go.</div>
               </div>
+            )}
+
+            {mine.kind !== "driver" && (
               <div className="flex flex-wrap gap-2">
-                <Reveal label="Edit">
-                  <DriverForm m={m} current={mine} mentor />
+                <Reveal label="Change">
+                  <div className="w-full rounded-xl border border-slate-200 p-3">
+                    <Choices m={m} cars={board.cars} mine={mine} busTimes={busTimes} />
+                  </div>
                 </Reveal>
-                <CancelRide
-                  m={m}
-                  label="Not driving"
-                  confirm={myCar.passengers.length ? `${names(myCar.passengers)} will need another ride. They'll get a message. Stop driving?` : undefined}
-                />
+                <CancelRide m={m} label={mine.kind === "passenger" ? "Leave this car" : mine.kind === "waiting" ? "Leave the list" : "Undo"} />
               </div>
-            </div>
-          ) : (
-            <>
-              <p className="mb-3 text-sm text-slate-600">Driving students home? Say how many you can take and where; they can join your car here.</p>
-              <Reveal label="Offer a ride">
-                <DriverForm m={m} mentor />
-              </Reveal>
-            </>
-          )}
-        </Card>
-      )}
+            )}
+          </div>
+        )}
+      </Card>
 
       {unsigned.length > 0 && (
         <Card title={`Not signed up yet (${unsigned.length})`}>

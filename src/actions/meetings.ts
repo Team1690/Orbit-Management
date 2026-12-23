@@ -43,9 +43,9 @@ function readVolunteerRequest(fd: FormData, audience: string | null) {
     wanted.set(team, (wanted.get(team) ?? 0) + n);
   }
   const slots = [...wanted].map(([team, n]) => ({ team: team || null, wanted: n }));
-  // With the whole team expected there's no student left to volunteer (mentors still can).
-  if (slots.some((s) => s.team !== MENTOR_SLOT) && audience === null) {
-    return { error: "Everyone is already expected at this meeting, so nobody could volunteer. Under \"Who needs to come\", pick teams or people, or \"Only volunteers\"." } as const;
+  // With the whole team expected (mentors included) there's nobody left to volunteer.
+  if (slots.length && audience === null) {
+    return { error: "Everyone, mentors included, is already expected at this meeting, so nobody could volunteer. Under \"Who needs to come\", pick teams or people, or \"Only volunteers\"." } as const;
   }
   let reaskHours: number | null = null;
   if (str(fd, "vol_reask_hours")) {
@@ -288,11 +288,20 @@ export async function setScheduleRides(fd: FormData) {
   revalidatePath("/", "layout");
 }
 
-/** Removes a weekly slot and its future meetings that nobody has answered yet. Past meetings stay. */
+/**
+ * Removes a weekly slot and its future meetings that nobody has answered yet. Past meetings stay.
+ * Answers given for people by a planned absence or a standing late don't count as answers here.
+ */
 export async function deleteScheduleRule(fd: FormData) {
   await requireStaff();
   const id = Number(fd.get("id"));
   await tx(async () => {
+    await run(
+      `DELETE FROM rsvps WHERE (absence_id IS NOT NULL OR standing_late_id IS NOT NULL)
+         AND meeting_id IN (SELECT id FROM meetings WHERE schedule_id = ? AND date > ?)`,
+      id,
+      today(),
+    );
     await run(
       `DELETE FROM meetings WHERE schedule_id = ? AND date > ? AND NOT EXISTS (SELECT 1 FROM rsvps r WHERE r.meeting_id = meetings.id)`,
       id,

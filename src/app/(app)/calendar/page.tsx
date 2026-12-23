@@ -1,12 +1,29 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { ChevronLeftIcon, ChevronRightIcon, PlusIcon } from "@/components/icons";
-import { Badge, Card, Empty, RsvpBadge } from "@/components/ui";
-import { audienceLabel, inAudience, parseAudience } from "@/lib/audience";
+import { CalendarPlan } from "@/components/calendar-plan";
+import {
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  PlusIcon,
+} from "@/components/icons";
+import { Avatar, Badge, Card, Empty, RsvpBadge } from "@/components/ui";
+import {
+  audienceLabel,
+  audienceMember,
+  inAudience,
+  parseAudience,
+} from "@/lib/audience";
 import { isStaff, requireUser } from "@/lib/auth";
+import { all } from "@/lib/db";
 import { fmtDate } from "@/lib/format";
-import { meetingsBetween, rsvpsFor, type Meeting, type Rsvp } from "@/lib/meetings";
-import { getMember } from "@/lib/members";
+import {
+  meetingsBetween,
+  rsvpsFor,
+  type Meeting,
+  type Rsvp,
+} from "@/lib/meetings";
+import { SUBTEAMS, getMember, listMembers } from "@/lib/members";
+import { mentorPlan, type PlanEntry } from "@/lib/mentors";
 import { today } from "@/lib/periods";
 import { addDays, weekdayOf } from "@/lib/timeutil";
 import { volunteeredMeetingIds } from "@/lib/volunteers";
@@ -16,6 +33,23 @@ export const metadata: Metadata = { title: "Calendar" };
 // Everyone's calendar of meetings, by day, week or month (weeks start on Sunday, one row per week).
 // Captains and lead mentors see every meeting; everyone else sees the meetings they, or one of their
 // teams, are invited to, the ones they volunteered for, and every open meeting. Same rule as Home.
+// On top of the meetings: mentors' planned visits and people's planned absences. Captains and lead
+// mentors see everyone's; mentors and subteam leads their subteams'; everyone their own. Below, the
+// "Plan ahead" panel (calendar-plan.tsx) adds absences, standing lates and mentors' visit periods.
+
+type Away = {
+  id: number;
+  user_id: number;
+  start_date: string;
+  end_date: string;
+  reason: string;
+};
+type LateArrival = {
+  user_id: number;
+  schedule_id: number;
+  arrive_time: string;
+  reason: string;
+};
 
 type View = "day" | "week" | "month";
 const VIEWS: { value: View; label: string }[] = [
@@ -38,7 +72,11 @@ function monthStart(date: string, months = 0) {
 
 function monthTitle(date: string) {
   const [y, m] = date.split("-").map(Number);
-  return new Intl.DateTimeFormat("en-GB", { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(Date.UTC(y, m - 1, 1)));
+  return new Intl.DateTimeFormat("en-GB", {
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(Date.UTC(y, m - 1, 1)));
 }
 
 function href(view: View, date: string) {
@@ -58,12 +96,17 @@ function tone(m: Meeting) {
   return "bg-brand-50 text-brand-800";
 }
 
-export default async function CalendarPage({ searchParams }: PageProps<"/calendar">) {
+export default async function CalendarPage({
+  searchParams,
+}: PageProps<"/calendar">) {
   const user = await requireUser();
   const sp = await searchParams;
-  const view: View = VIEWS.some((v) => v.value === sp.view) ? (sp.view as View) : "month";
+  const view: View = VIEWS.some((v) => v.value === sp.view)
+    ? (sp.view as View)
+    : "month";
   const t = today();
-  const date = typeof sp.date === "string" && DATE_RE.test(sp.date) ? sp.date : t;
+  const date =
+    typeof sp.date === "string" && DATE_RE.test(sp.date) ? sp.date : t;
 
   // The dates shown, and where the arrows go.
   let from: string, to: string, title: string, prev: string, next: string;
@@ -84,28 +127,102 @@ export default async function CalendarPage({ searchParams }: PageProps<"/calenda
     title = monthTitle(first);
   }
 
-  const [me, volunteered, all] = await Promise.all([getMember(user.id), volunteeredMeetingIds(user.id), meetingsBetween(from, to)]);
+  const [me, volunteered, inRange] = await Promise.all([
+    getMember(user.id),
+    volunteeredMeetingIds(user.id),
+    meetingsBetween(from, to),
+  ]);
   const seesAll = isStaff(user);
   // A mentor can be in several main subteams; any of them counts.
-  const who = me && { id: me.id, subteam: me.subteam, teams: [...me.teams, ...me.subteams] };
+  const who = me && audienceMember(me);
   /** Meetings the viewer is expected at: invited (themselves or a team of theirs) or volunteered. */
-  const forMe = (m: Meeting) => volunteered.has(m.id) || (!!who && inAudience(parseAudience(m.audience), who));
-  const meetings = all.filter((m) => seesAll || !!m.open_to_all || forMe(m));
+  const forMe = (m: Meeting) =>
+    volunteered.has(m.id) ||
+    (!!who && inAudience(parseAudience(m.audience), who));
+  const meetings = inRange.filter((m) => seesAll || !!m.open_to_all || forMe(m));
   const mine = new Map(
-    (await rsvpsFor(meetings.map((m) => m.id))).filter((r) => r.user_id === user.id).map((r) => [r.meeting_id, r] as const),
+    (await rsvpsFor(meetings.map((m) => m.id)))
+      .filter((r) => r.user_id === user.id)
+      .map((r) => [r.meeting_id, r] as const),
   );
   const byDate = new Map<string, Meeting[]>();
-  for (const m of meetings) byDate.set(m.date, [...(byDate.get(m.date) ?? []), m]);
+  for (const m of meetings)
+    byDate.set(m.date, [...(byDate.get(m.date) ?? []), m]);
+
+  // Who sees whose visits and absences: staff everyone's, mentors and subteam leads their teams', everyone their own.
+  const people = new Map((await listMembers()).map((p) => [p.id, p]));
+  const myTeams = new Set(
+    user.role === "mentor"
+      ? [...(me?.subteams ?? []), ...(me?.teams ?? [])]
+      : user.role === "member" && me?.subteam_lead && me.subteam
+        ? [me.subteam]
+        : [],
+  );
+  const teamsOf = (id: number) => {
+    const p = people.get(id);
+    return !p
+      ? []
+      : p.role === "mentor"
+        ? [...p.subteams, ...p.teams]
+        : p.subteam
+          ? [p.subteam]
+          : [];
+  };
+  const canSee = (ownerId: number, teams: string[]) =>
+    ownerId === user.id || seesAll || teams.some((x) => myTeams.has(x));
+  const nameOf = (id: number) =>
+    id === user.id ? "You" : (people.get(id)?.name ?? "?");
+  /** The teams a visit is for: a period's team (or every subteam), otherwise the mentor's own. */
+  const visitTeams = (e: PlanEntry) =>
+    e.kind === "period" ? (e.team ? [e.team] : SUBTEAMS) : teamsOf(e.mentorId);
+
+  const days = Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000) + 1;
+  const visitsOn = new Map<string, PlanEntry[]>();
+  for (const day of await mentorPlan(from, days)) {
+    const list = day.entries.filter((e) => canSee(e.mentorId, visitTeams(e)));
+    if (list.length) visitsOn.set(day.date, list);
+  }
+  const away = (
+    await all<Away>(
+      "SELECT a.id, a.user_id, a.start_date, a.end_date, a.reason FROM absences a JOIN users u ON u.id = a.user_id WHERE u.active = 1 AND a.start_date <= ? AND a.end_date >= ? ORDER BY lower(u.name)",
+      to,
+      from,
+    )
+  ).filter((a) => canSee(a.user_id, teamsOf(a.user_id)));
+  const awayOn = (d: string) =>
+    away.filter((a) => a.start_date <= d && d <= a.end_date);
+  const coming = (d: string) =>
+    (visitsOn.get(d) ?? []).filter((e) => !e.skipped);
+
+  // The day view also lists who comes late to that day's weekly meetings every time.
+  const dayMeetings = (byDate.get(date) ?? []).filter(
+    (m) => m.schedule_id !== null && !m.cancelled,
+  );
+  const lates =
+    view === "day" && dayMeetings.length
+      ? (
+          await all<LateArrival>(
+            `SELECT user_id, schedule_id, arrive_time, reason FROM standing_lates WHERE schedule_id IN (${dayMeetings.map(() => "?").join(",")}) ORDER BY arrive_time`,
+            ...dayMeetings.map((m) => m.schedule_id!),
+          )
+        ).filter((l) => canSee(l.user_id, teamsOf(l.user_id)))
+      : [];
+  const showOverlays = seesAll || myTeams.size > 0 || user.role === "mentor";
 
   // Captains and lead mentors open the meeting's page; everyone else the day, which has the details.
-  const meetingHref = (m: Meeting) => (seesAll ? `/meetings/${m.id}` : href("day", m.date));
-  const student = user.role !== "mentor";
-  const weeks = Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000 + 1) / 7;
+  const meetingHref = (m: Meeting) =>
+    seesAll ? `/meetings/${m.id}` : href("day", m.date);
+  const weeks =
+    Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000 + 1) / 7;
 
   return (
     <div>
       <div className="mb-4 space-y-3">
-        <div role="tablist" aria-label="Calendar view" className="grid grid-cols-3 rounded-xl bg-slate-100 p-1 sm:inline-grid sm:w-72">
+        <div
+          role="tablist"
+          aria-label="Calendar view"
+          className="grid grid-cols-3 rounded-xl bg-slate-100 p-1 sm:inline-grid sm:w-72"
+        >
           {VIEWS.map((v) => (
             <Link
               key={v.value}
@@ -113,7 +230,9 @@ export default async function CalendarPage({ searchParams }: PageProps<"/calenda
               aria-selected={view === v.value}
               href={href(v.value, date)}
               className={`rounded-lg py-1.5 text-center text-sm font-medium ${
-                view === v.value ? "bg-white text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"
+                view === v.value
+                  ? "bg-white text-slate-900 shadow-sm"
+                  : "text-slate-600 hover:text-slate-900"
               }`}
             >
               {v.label}
@@ -121,7 +240,9 @@ export default async function CalendarPage({ searchParams }: PageProps<"/calenda
           ))}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <h1 className="mr-auto text-xl font-bold tracking-tight sm:text-2xl">{title}</h1>
+          <h1 className="mr-auto text-xl font-bold tracking-tight sm:text-2xl">
+            {title}
+          </h1>
           {view === "day" && seesAll && (
             <Link
               href={addMeetingHref(date)}
@@ -132,13 +253,21 @@ export default async function CalendarPage({ searchParams }: PageProps<"/calenda
               <PlusIcon width={16} height={16} />
             </Link>
           )}
-          <Link href={href(view, prev)} className="btn btn-secondary btn-sm" aria-label="Previous">
+          <Link
+            href={href(view, prev)}
+            className="btn btn-secondary btn-sm"
+            aria-label="Previous"
+          >
             <ChevronLeftIcon width={16} height={16} />
           </Link>
           <Link href={href(view, t)} className="btn btn-secondary btn-sm">
             Today
           </Link>
-          <Link href={href(view, next)} className="btn btn-secondary btn-sm" aria-label="Next">
+          <Link
+            href={href(view, next)}
+            className="btn btn-secondary btn-sm"
+            aria-label="Next"
+          >
             <ChevronRightIcon width={16} height={16} />
           </Link>
         </div>
@@ -148,7 +277,10 @@ export default async function CalendarPage({ searchParams }: PageProps<"/calenda
         <section className="card overflow-hidden" aria-label={title}>
           <div className="grid grid-cols-7 border-b border-slate-200 bg-slate-50">
             {WEEKDAYS.map((d) => (
-              <div key={d} className="py-2 text-center text-[11px] font-semibold tracking-wide text-slate-500 uppercase">
+              <div
+                key={d}
+                className="py-2 text-center text-[11px] font-semibold tracking-wide text-slate-500 uppercase"
+              >
                 {d}
               </div>
             ))}
@@ -157,7 +289,10 @@ export default async function CalendarPage({ searchParams }: PageProps<"/calenda
           {Array.from({ length: weeks }, (_, w) => {
             const weekStart = addDays(from, w * 7);
             return (
-              <div key={weekStart} className="grid grid-cols-7 border-b border-slate-200 last:border-b-0">
+              <div
+                key={weekStart}
+                className="grid grid-cols-7 border-b border-slate-200 last:border-b-0"
+              >
                 {Array.from({ length: 7 }, (_, i) => {
                   const d = addDays(weekStart, i);
                   const inMonth = d.slice(0, 7) === date.slice(0, 7);
@@ -170,7 +305,11 @@ export default async function CalendarPage({ searchParams }: PageProps<"/calenda
                       <Link
                         href={href("day", d)}
                         className={`inline-flex size-6 items-center justify-center rounded-full text-xs tabular-nums ${
-                          d === t ? "bg-brand-600 font-bold text-white" : inMonth ? "text-slate-700 hover:bg-slate-100" : "text-slate-400"
+                          d === t
+                            ? "bg-brand-600 font-bold text-white"
+                            : inMonth
+                              ? "text-slate-700 hover:bg-slate-100"
+                              : "text-slate-400"
                         }`}
                         aria-label={fmtDate(d, true)}
                       >
@@ -184,18 +323,32 @@ export default async function CalendarPage({ searchParams }: PageProps<"/calenda
                               title={`${m.start_time}–${m.end_time} ${m.title}${m.cancelled ? " (cancelled)" : ""}`}
                               className={`block truncate rounded px-1 py-0.5 text-[10px] leading-tight font-medium sm:text-xs ${tone(m)}`}
                             >
-                              <span className="tabular-nums">{m.start_time}</span>
-                              <span className="hidden sm:inline"> {m.title}</span>
+                              <span className="tabular-nums">
+                                {m.start_time}
+                              </span>
+                              <span className="hidden sm:inline">
+                                {" "}
+                                {m.title}
+                              </span>
                             </Link>
                           </li>
                         ))}
                         {list.length > MONTH_CELL_MAX && (
                           <li>
-                            <Link href={href("day", d)} className="block px-1 text-[10px] font-medium text-slate-500 hover:underline sm:text-xs">
+                            <Link
+                              href={href("day", d)}
+                              className="block px-1 text-[10px] font-medium text-slate-500 hover:underline sm:text-xs"
+                            >
                               +{list.length - MONTH_CELL_MAX} more
                             </Link>
                           </li>
                         )}
+                        <MonthChips
+                          date={d}
+                          visits={coming(d)}
+                          away={awayOn(d)}
+                          nameOf={nameOf}
+                        />
                       </ul>
                     </div>
                   );
@@ -207,7 +360,10 @@ export default async function CalendarPage({ searchParams }: PageProps<"/calenda
       )}
 
       {view === "week" && (
-        <section className="card grid grid-cols-1 divide-y divide-slate-200 overflow-hidden md:grid-cols-7 md:divide-x md:divide-y-0" aria-label={title}>
+        <section
+          className="card grid grid-cols-1 divide-y divide-slate-200 overflow-hidden md:grid-cols-7 md:divide-x md:divide-y-0"
+          aria-label={title}
+        >
           {Array.from({ length: 7 }, (_, i) => {
             const d = addDays(from, i);
             const list = byDate.get(d) ?? [];
@@ -217,22 +373,73 @@ export default async function CalendarPage({ searchParams }: PageProps<"/calenda
                   href={href("day", d)}
                   className={`mb-2 flex items-baseline gap-1.5 rounded-lg px-1 py-0.5 text-sm hover:bg-slate-50 ${d === t ? "text-brand-700" : "text-slate-700"}`}
                 >
-                  <span className="text-xs font-semibold tracking-wide uppercase">{WEEKDAYS[i]}</span>
-                  <span className={`tabular-nums ${d === t ? "font-bold" : ""}`}>{Number(d.slice(8))}</span>
-                  {d === t && <span className="text-xs font-medium">· Today</span>}
+                  <span className="text-xs font-semibold tracking-wide uppercase">
+                    {WEEKDAYS[i]}
+                  </span>
+                  <span
+                    className={`tabular-nums ${d === t ? "font-bold" : ""}`}
+                  >
+                    {Number(d.slice(8))}
+                  </span>
+                  {d === t && (
+                    <span className="text-xs font-medium">· Today</span>
+                  )}
                 </Link>
-                {list.length === 0 ? (
-                  <p className="px-1 text-xs text-slate-400 md:hidden">Nothing</p>
+                {list.length === 0 &&
+                coming(d).length === 0 &&
+                awayOn(d).length === 0 ? (
+                  <p className="px-1 text-xs text-slate-400 md:hidden">
+                    Nothing
+                  </p>
                 ) : (
                   <ul className="space-y-1.5">
                     {list.map((m) => (
                       <li key={m.id}>
-                        <Link href={meetingHref(m)} className={`block rounded-lg px-2 py-1.5 text-xs ${tone(m)}`}>
+                        <Link
+                          href={meetingHref(m)}
+                          className={`block rounded-lg px-2 py-1.5 text-xs ${tone(m)}`}
+                        >
                           <span className="block font-semibold tabular-nums">
                             {m.start_time}–{m.end_time}
                           </span>
                           <span className="block break-words">{m.title}</span>
-                          {m.cancelled ? <span className="block no-underline">Cancelled</span> : null}
+                          {m.cancelled ? (
+                            <span className="block no-underline">
+                              Cancelled
+                            </span>
+                          ) : null}
+                        </Link>
+                      </li>
+                    ))}
+                    {coming(d).map((e) => (
+                      <li
+                        key={`v-${e.kind}-${e.mentorId}-${e.slotId ?? e.periodId ?? e.changeId}`}
+                      >
+                        <Link
+                          href={href("day", d)}
+                          className="block rounded-lg bg-purple-50 px-2 py-1 text-xs text-purple-800"
+                        >
+                          <span className="font-semibold tabular-nums">
+                            {e.start}–{e.end}
+                          </span>{" "}
+                          <span className="break-words">
+                            {nameOf(e.mentorId)}
+                          </span>
+                          {e.kind === "period" && (
+                            <span className="block text-purple-600">
+                              Helping {e.team ?? "all subteams"}
+                            </span>
+                          )}
+                        </Link>
+                      </li>
+                    ))}
+                    {awayOn(d).map((a) => (
+                      <li key={`a-${a.id}`}>
+                        <Link
+                          href={href("day", d)}
+                          className="block rounded-lg bg-amber-50 px-2 py-1 text-xs text-amber-800"
+                        >
+                          Away: {nameOf(a.user_id)}
                         </Link>
                       </li>
                     ))}
@@ -244,49 +451,253 @@ export default async function CalendarPage({ searchParams }: PageProps<"/calenda
         </section>
       )}
 
-      {view === "day" &&
-        ((byDate.get(date) ?? []).length === 0 ? (
-          <Card>
-            <Empty>
-              No meetings{seesAll ? "" : " for you"} on this day.
-              {seesAll && (
-                <>
-                  {" "}
-                  <Link href={addMeetingHref(date)} className="link">
-                    Add a one-off meeting
-                  </Link>
-                </>
-              )}
-            </Empty>
-          </Card>
-        ) : (
-          <ul className="space-y-3">
-            {(byDate.get(date) ?? []).map((m) => (
-              <li key={m.id}>
-                <DayMeeting
-                  meeting={m}
-                  rsvp={mine.get(m.id)}
-                  staff={seesAll}
-                  expected={student && forMe(m)}
-                  volunteered={volunteered.has(m.id)}
-                />
-              </li>
-            ))}
-          </ul>
-        ))}
+      {view === "day" && (
+        <div className="space-y-3">
+          {(byDate.get(date) ?? []).length === 0 ? (
+            <Card>
+              <Empty>
+                No meetings{seesAll ? "" : " for you"} on this day.
+                {seesAll && (
+                  <>
+                    {" "}
+                    <Link href={addMeetingHref(date)} className="link">
+                      Add a one-off meeting
+                    </Link>
+                  </>
+                )}
+              </Empty>
+            </Card>
+          ) : (
+            <ul className="space-y-3">
+              {(byDate.get(date) ?? []).map((m) => (
+                <li key={m.id}>
+                  <DayMeeting
+                    meeting={m}
+                    rsvp={mine.get(m.id)}
+                    staff={seesAll}
+                    expected={forMe(m)}
+                    volunteered={volunteered.has(m.id)}
+                  />
+                </li>
+              ))}
+            </ul>
+          )}
+          <DayPlans
+            visits={visitsOn.get(date) ?? []}
+            away={awayOn(date)}
+            lates={lates.filter((l) => !awayOn(date).some((a) => a.user_id === l.user_id))}
+            meetings={dayMeetings}
+            nameOf={nameOf}
+            subteamOf={(id) => teamsOf(id).join(", ")}
+            reasons={seesAll || myTeams.size > 0}
+            me={user.id}
+          />
+        </div>
+      )}
 
       <div className="mt-4 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500">
         <span className="flex items-center gap-1.5">
           <span className="size-2.5 rounded-sm bg-brand-100" /> Meeting
         </span>
         <span className="flex items-center gap-1.5">
-          <span className="size-2.5 rounded-sm bg-emerald-100" /> Open to everyone
+          <span className="size-2.5 rounded-sm bg-emerald-100" /> Open to
+          everyone
         </span>
         <span className="flex items-center gap-1.5">
-          <span className="size-2.5 rounded-sm bg-slate-200" /> Optional or cancelled
+          <span className="size-2.5 rounded-sm bg-slate-200" /> Optional or
+          cancelled
+        </span>
+        {showOverlays && (
+          <span className="flex items-center gap-1.5">
+            <span className="size-2.5 rounded-sm bg-purple-100" /> Mentors
+            coming
+          </span>
+        )}
+        <span className="flex items-center gap-1.5">
+          <span className="size-2.5 rounded-sm bg-amber-100" />{" "}
+          {showOverlays ? "Away" : "You're away"}
         </span>
       </div>
+
+      {me && <CalendarPlan me={me} />}
     </div>
+  );
+}
+
+/** A month cell's summary of visits and absences: one chip each, with the names on hover. */
+function MonthChips({
+  date,
+  visits,
+  away,
+  nameOf,
+}: {
+  date: string;
+  visits: PlanEntry[];
+  away: Away[];
+  nameOf: (id: number) => string;
+}) {
+  if (visits.length === 0 && away.length === 0) return null;
+  const onlyMe = (ids: number[]) =>
+    ids.length === 1 && nameOf(ids[0]) === "You";
+  return (
+    <li className="flex flex-wrap gap-0.5 pt-0.5">
+      {visits.length > 0 && (
+        <Link
+          href={href("day", date)}
+          title={visits
+            .map((e) => `${nameOf(e.mentorId)} ${e.start}–${e.end}`)
+            .join("\n")}
+          className="rounded bg-purple-50 px-1 py-0.5 text-[10px] leading-tight font-medium text-purple-800 sm:text-xs"
+        >
+          {onlyMe(visits.map((e) => e.mentorId)) ? (
+            "You"
+          ) : (
+            <>
+              {visits.length}
+              <span className="hidden sm:inline">
+                {" "}
+                mentor{visits.length === 1 ? "" : "s"}
+              </span>
+            </>
+          )}
+        </Link>
+      )}
+      {away.length > 0 && (
+        <Link
+          href={href("day", date)}
+          title={away.map((a) => nameOf(a.user_id)).join("\n")}
+          className="rounded bg-amber-50 px-1 py-0.5 text-[10px] leading-tight font-medium text-amber-800 sm:text-xs"
+        >
+          {onlyMe(away.map((a) => a.user_id)) ? (
+            "Away"
+          ) : (
+            <>
+              {away.length}
+              <span className="hidden sm:inline"> away</span>
+            </>
+          )}
+        </Link>
+      )}
+    </li>
+  );
+}
+
+/** The day view's plans: mentors coming (and who can't after all), who's away, and who comes late every week. */
+function DayPlans({
+  visits,
+  away,
+  lates,
+  meetings,
+  nameOf,
+  subteamOf,
+  reasons,
+  me,
+}: {
+  visits: PlanEntry[];
+  away: Away[];
+  lates: LateArrival[];
+  meetings: Meeting[];
+  nameOf: (id: number) => string;
+  subteamOf: (id: number) => string;
+  /** Captains, lead mentors, mentors and subteam leads see others' reasons; everyone sees their own. */
+  reasons: boolean;
+  me: number;
+}) {
+  const coming = visits.filter((e) => !e.skipped).length;
+  return (
+    <>
+      {visits.length > 0 && (
+        <Card title={`Mentors coming (${coming})`}>
+          <ul className="space-y-2.5">
+            {visits.map((e) => (
+              <li
+                key={`${e.kind}-${e.mentorId}-${e.slotId ?? e.periodId ?? e.changeId}`}
+                className={`flex items-center gap-3 ${e.skipped ? "opacity-60" : ""}`}
+              >
+                <Avatar name={e.name} size={32} />
+                <div className="min-w-0 flex-1 text-sm">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span
+                      className={`font-medium ${e.skipped ? "line-through" : ""}`}
+                    >
+                      {nameOf(e.mentorId)}
+                    </span>
+                    <span className="text-xs text-slate-500">{e.subteam}</span>
+                    {e.kind === "period" && (
+                      <Badge tone="purple">
+                        Helping {e.team ?? "all subteams"}
+                      </Badge>
+                    )}
+                    {e.kind === "extra" && (
+                      <Badge tone="blue">Extra visit</Badge>
+                    )}
+                    {e.skipped && <Badge tone="red">Can&apos;t come</Badge>}
+                  </div>
+                  <div className="text-xs text-slate-500">
+                    <span className="font-medium text-slate-700 tabular-nums">
+                      {e.start}–{e.end}
+                    </span>
+                    {e.note && ` · ${e.note}`}
+                  </div>
+                </div>
+              </li>
+            ))}
+          </ul>
+          <Link href="/mentors" className="link mt-3 inline-block text-sm">
+            All mentors&apos; times
+          </Link>
+        </Card>
+      )}
+      {away.length > 0 && (
+        <Card title={`Away (${away.length})`}>
+          <ul className="space-y-2.5">
+            {away.map((a) => (
+              <li key={a.id} className="flex items-center gap-3 text-sm">
+                <Avatar
+                  name={nameOf(a.user_id) === "You" ? "You" : nameOf(a.user_id)}
+                  size={32}
+                />
+                <div className="min-w-0">
+                  <div>
+                    <span className="font-medium">{nameOf(a.user_id)}</span>{" "}
+                    <span className="text-xs text-slate-500">
+                      {subteamOf(a.user_id)}
+                    </span>
+                  </div>
+                  <div className="text-xs text-slate-500">
+                    {a.start_date === a.end_date
+                      ? "This day"
+                      : `${fmtDate(a.start_date)} – ${fmtDate(a.end_date)}`}
+                    {(reasons || a.user_id === me) && ` · ${a.reason}`}
+                  </div>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+      {lates.length > 0 && (
+        <Card title={`Coming late (${lates.length})`}>
+          <ul className="space-y-2 text-sm">
+            {lates.map((l) => {
+              const m = meetings.find((x) => x.schedule_id === l.schedule_id);
+              return (
+                <li key={`${l.user_id}-${l.schedule_id}`}>
+                  <span className="font-medium">{nameOf(l.user_id)}</span>{" "}
+                  <span className="text-xs text-slate-500">
+                    {subteamOf(l.user_id)}
+                  </span>
+                  <div className="text-xs text-slate-500">
+                    At {l.arrive_time} to {m?.title} ({m?.start_time}), every
+                    week{(reasons || l.user_id === me) && ` · ${l.reason}`}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </Card>
+      )}
+    </>
   );
 }
 
@@ -300,7 +711,7 @@ function DayMeeting({
   meeting: Meeting;
   rsvp: Rsvp | undefined;
   staff: boolean;
-  /** A student expected at this meeting: shows their own answer. */
+  /** Expected at this meeting: shows their own answer. */
   expected: boolean;
   volunteered: boolean;
 }) {
@@ -312,9 +723,19 @@ function DayMeeting({
           <div className="text-sm font-semibold text-brand-700 tabular-nums">
             {m.start_time}–{m.end_time}
           </div>
-          <h2 className={`text-lg font-semibold ${m.cancelled ? "text-slate-500 line-through" : "text-slate-900"}`}>{m.title}</h2>
+          <h2
+            className={`text-lg font-semibold ${m.cancelled ? "text-slate-500 line-through" : "text-slate-900"}`}
+          >
+            {m.title}
+          </h2>
         </div>
-        {expected && m.rsvp && !m.cancelled ? <RsvpBadge response={rsvp?.response} lateByMin={rsvp?.late_by_min} leavingEarly={rsvp?.leaving_early} /> : null}
+        {expected && m.rsvp && !m.cancelled ? (
+          <RsvpBadge
+            response={rsvp?.response}
+            lateByMin={rsvp?.late_by_min}
+            leavingEarly={rsvp?.leaving_early}
+          />
+        ) : null}
       </div>
       <div className="mt-2 flex flex-wrap gap-1.5">
         {m.cancelled ? <Badge tone="red">Cancelled</Badge> : null}
@@ -323,9 +744,16 @@ function DayMeeting({
         {volunteered ? <Badge tone="purple">You volunteered</Badge> : null}
         <Badge tone="blue">For {audience ?? "the whole team"}</Badge>
       </div>
-      {m.notes && <p className="mt-3 text-sm whitespace-pre-line text-slate-600">{m.notes}</p>}
+      {m.notes && (
+        <p className="mt-3 text-sm whitespace-pre-line text-slate-600">
+          {m.notes}
+        </p>
+      )}
       {staff && (
-        <Link href={`/meetings/${m.id}`} className="link mt-3 inline-block text-sm">
+        <Link
+          href={`/meetings/${m.id}`}
+          className="link mt-3 inline-block text-sm"
+        >
           Open the meeting page
         </Link>
       )}

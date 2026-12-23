@@ -20,6 +20,7 @@ import { openVisit, recentVisits, userHours } from "@/lib/visits";
 import { VisitRow } from "@/components/visit-row";
 import { TimeInput } from "@/components/time-input";
 import { upcomingAbsences } from "@/lib/absences";
+import { standingLatesOf } from "@/lib/standing-lates";
 
 export const metadata: Metadata = { title: "Member" };
 
@@ -75,6 +76,7 @@ export default async function MemberPage({ params }: PageProps<"/members/[id]">)
       .map((mt) => mt.id),
   );
   const absences = await upcomingAbsences(id);
+  const standingLates = await standingLatesOf(id);
   const missedCheckouts = started.filter((mt) => attendance.get(mt.id)?.get(id)?.missedCheckout).length;
   const visit = await openVisit(id);
   const visits = await recentVisits(id, 15);
@@ -125,8 +127,27 @@ export default async function MemberPage({ params }: PageProps<"/members/[id]">)
       <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat label={`Hours · ${period.label}`} value={fmtHours(periodHours.ms)} hint={`${periodHours.visits} visits · ${fmtHours(weekHours.ms)}h this week`} />
         <Stat label="All-time hours" value={fmtHours(allTime.ms)} hint={`${allTime.visits} visits`} />
-        {isMentor ? (
-          <div className="card card-pad col-span-2">
+        <Stat
+          label="Attendance"
+          value={pct(s.rate)}
+          hint={
+            <>
+              {s.present + s.late + s.plannedLate} of {s.meetings} meetings · {s.late} late
+              {s.plannedLate > 0 && ` (+${s.plannedLate} late as planned)`} ·{" "}
+              <span className={cameWithoutRsvp.size ? "font-medium text-rose-600" : ""}>{cameWithoutRsvp.size} checked in without answering the RSVP</span>
+              {missedCheckouts > 0 && <span className="font-medium text-rose-600"> · {missedCheckouts} left without checking out</span>}
+            </>
+          }
+          tone={s.rate === null ? "default" : s.rate >= 0.85 ? "good" : s.rate >= 0.7 ? "warn" : "bad"}
+        />
+        <Stat
+          label="Absences"
+          value={s.absent}
+          hint={`${s.absentNotice} with notice · ${s.noShows} said yes but didn't come`}
+          tone={s.absent - s.absentNotice > 0 ? "bad" : "default"}
+        />
+        {isMentor && (
+          <div className="card card-pad col-span-2 lg:col-span-4">
             <div className="text-xs font-medium tracking-wide text-slate-500 uppercase">Weekly times</div>
             {weeklyTimes.length === 0 ? (
               <p className="mt-1 text-sm text-slate-500">No regular times announced yet.</p>
@@ -141,27 +162,6 @@ export default async function MemberPage({ params }: PageProps<"/members/[id]">)
               </ul>
             )}
           </div>
-        ) : (
-          <>
-            <Stat
-              label="Attendance"
-              value={pct(s.rate)}
-              hint={
-                <>
-                  {s.present + s.late} of {s.meetings} meetings · {s.late} late ·{" "}
-                  <span className={cameWithoutRsvp.size ? "font-medium text-rose-600" : ""}>{cameWithoutRsvp.size} checked in without answering the RSVP</span>
-                  {missedCheckouts > 0 && <span className="font-medium text-rose-600"> · {missedCheckouts} left without checking out</span>}
-                </>
-              }
-              tone={s.rate === null ? "default" : s.rate >= 0.85 ? "good" : s.rate >= 0.7 ? "warn" : "bad"}
-            />
-            <Stat
-              label="Absences"
-              value={s.absent}
-              hint={`${s.absentNotice} with notice · ${s.noShows} said yes but didn't come`}
-              tone={s.absent - s.absentNotice > 0 ? "bad" : "default"}
-            />
-          </>
         )}
       </div>
 
@@ -198,7 +198,7 @@ export default async function MemberPage({ params }: PageProps<"/members/[id]">)
             )}
           </Card>
 
-          <Card title={`Attendance · ${period.label}`} pad={false} className={isMentor ? "hidden" : ""}>
+          <Card title={`Attendance · ${period.label}`} pad={false}>
             {history.length === 0 ? (
               <Empty>No meetings in this period yet.</Empty>
             ) : (
@@ -303,10 +303,24 @@ export default async function MemberPage({ params }: PageProps<"/members/[id]">)
             </dl>
           </Card>
 
-          {!isMentor && (
+          {(
             <Card title="Planned absences">
+              {standingLates.length > 0 && (
+                <ul className="mb-3 space-y-2 border-b border-slate-100 pb-3 text-sm">
+                  {standingLates.map((l) => (
+                    <li key={l.id}>
+                      <div className="font-medium">
+                        Late every {WEEKDAY_NAMES[l.weekday]}: comes at {l.arrive_time}
+                      </div>
+                      <div className="text-slate-500">
+                        {l.title} {l.start_time}–{l.end_time} · {l.reason}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
               {absences.length === 0 ? (
-                <p className="text-sm text-slate-400">None coming up.</p>
+                <p className="text-sm text-slate-400">No absences coming up.</p>
               ) : (
                 <ul className="space-y-2 text-sm">
                   {absences.map((a) => (

@@ -36,18 +36,28 @@ export async function checkMissingAlerts(now = new Date()) {
     const rows = [...((await computeAttendance([m])).get(m.id) ?? new Map())];
     const names = new Map((await all<{ id: number; name: string }>("SELECT id, name FROM users")).map((u) => [u.id, u.name]));
     const name = (id: number) => names.get(id) ?? "?";
-    const missing = rows.filter(([, e]) => e.status === "missing");
     // Those who said in advance they can't come or will be late aren't expected yet, so they're left out.
-    const noNotice = missing.filter(([, e]) => !e.notice).map(([id]) => name(id));
-    const expected = rows.filter(([, e]) => !(e.status === "missing" && e.notice)).length;
-    const late = rows
-      .filter(([, e]) => e.status === "late" && e.firstIn)
-      .map(([id, e]) => `${name(id)} (${fmtTime(e.firstIn!)})`);
+    const noNoticeOf = (group: typeof rows) => group.filter(([, e]) => e.status === "missing" && !e.notice).map(([id]) => name(id));
+    const lateOf = (group: typeof rows) =>
+      group.filter(([, e]) => e.status === "late" && e.firstIn).map(([id, e]) => `${name(id)} (${fmtTime(e.firstIn!)}${e.plannedLate ? ", as planned" : ""})`);
+    const students = rows.filter(([, e]) => !e.mentor);
+    const mentors = rows.filter(([, e]) => e.mentor);
+    const noNotice = noNoticeOf(students);
+    const late = lateOf(students);
+    const mentorsMissing = noNoticeOf(mentors);
+    const mentorsLate = lateOf(mentors);
+    const expected = students.filter(([, e]) => !(e.status === "missing" && e.notice)).length;
+    const missingCount = noNotice.length + mentorsMissing.length;
 
-    const title = noNotice.length
-      ? `${noNotice.length} not checked in · ${m.title} ${fmtTime(start)}`
+    const title = missingCount
+      ? `${missingCount} not checked in · ${m.title} ${fmtTime(start)}`
       : `Everyone expected checked in · ${m.title} ${fmtTime(start)}`;
-    const parts = [noNotice.length && `Not here, no notice: ${nameList(noNotice)}.`, late.length && `Late: ${nameList(late)}.`].filter(Boolean);
+    const mentorParts = [mentorsMissing.length && `not here, no notice: ${nameList(mentorsMissing)}`, mentorsLate.length && `late: ${nameList(mentorsLate)}`].filter(Boolean);
+    const parts = [
+      noNotice.length && `Not here, no notice: ${nameList(noNotice)}.`,
+      late.length && `Late: ${nameList(late)}.`,
+      mentorParts.length && `Mentors: ${mentorParts.join("; ")}.`,
+    ].filter(Boolean);
     const body = parts.join(" ") || `All ${expected} expected students are here.`;
 
     await run("INSERT INTO alerts (kind, meeting_id, title, body, created_at) VALUES ('missing', ?, ?, ?, ?)", m.id, title, body, now.toISOString());

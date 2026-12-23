@@ -1,4 +1,4 @@
-import { inAudience, parseAudience } from "./audience";
+import { audienceMember, inAudience, parseAudience } from "./audience";
 import { all, run } from "./db";
 import { fmtTime, relativeDay } from "./format";
 import { meetingWindow, type Meeting } from "./meetings";
@@ -56,9 +56,9 @@ export function fitsSlot(slot: Pick<VolunteerSlot, "team">, member: Person) {
   return slot.team === null || member.subteam === slot.team || member.teams.includes(slot.team);
 }
 
-/** Already expected at the meeting (students in its audience): they aren't asked to volunteer. Mentors never are. */
+/** Already expected at the meeting (in its audience; a mentor through any of their subteams): they aren't asked to volunteer. */
 function isExpected(m: Meeting, member: Member) {
-  return member.role !== "mentor" && inAudience(parseAudience(m.audience), member);
+  return inAudience(parseAudience(m.audience), audienceMember(member));
 }
 
 /** Spots still open in each slot: volunteers who later said they can't come free theirs again. */

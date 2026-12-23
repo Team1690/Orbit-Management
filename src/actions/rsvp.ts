@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { inAudience, parseAudience } from "@/lib/audience";
+import { audienceMember, inAudience, parseAudience } from "@/lib/audience";
 import { requireUser } from "@/lib/auth";
 import { one } from "@/lib/db";
 import { int, str, type FormState } from "@/lib/forms";
@@ -20,7 +20,7 @@ export async function respondRsvp(_: FormState, fd: FormData): Promise<FormState
   if (!meeting || meeting.cancelled || !meeting.rsvp) return { error: "This meeting isn't taking RSVPs." };
   const me = await getMember(user.id);
   const volunteered = !!(await one("SELECT 1 FROM volunteers WHERE meeting_id = ? AND user_id = ?", meeting.id, user.id));
-  if (!me || (!volunteered && !inAudience(parseAudience(meeting.audience), me))) {
+  if (!me || (!volunteered && !inAudience(parseAudience(meeting.audience), audienceMember(me)))) {
     return { error: "This meeting isn't for you, so there's nothing to answer." };
   }
   const now = new Date();

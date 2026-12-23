@@ -74,6 +74,18 @@ export default async function SettingsPage() {
             <input name="missed_checkout_hours" type="number" min={1} max={48} defaultValue={s.missed_checkout_hours} className="input" />
           </Field>
           <Field
+            label="Mentor visit reminder (hours before)"
+            hint="Each mentor gets a reminder this long before each visit they announced on the Mentors page, so they can say if they can't make it. Not 22:00–07:00. 0 turns it off."
+          >
+            <input name="mentor_reminder_hours" type="number" min={0} max={24} defaultValue={s.mentor_reminder_hours} className="input" />
+          </Field>
+          <Field
+            label="Check-in reminder, repeat every (hours)"
+            hint="Mentors, and anyone coming late to a weekly meeting every time, get a check-in reminder when they're due (the start, or the time they said they'd come), then again this often until they check in or the meeting ends. 0 sends just the first."
+          >
+            <input name="checkin_remind_every_hours" type="number" min={0} max={24} defaultValue={s.checkin_remind_every_hours} className="input" />
+          </Field>
+          <Field
             label="Rides: who has no ride, hours before the end"
             hint="For meetings with rides home: captains and subteam leads get who hasn't signed up for a ride (or is still on a waiting list) this long before the meeting ends. 0 turns it off."
           >

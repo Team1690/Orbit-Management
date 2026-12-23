@@ -4,7 +4,10 @@ import { ensureScheduledMeetings, meetingWindow, meetingsOn } from "./meetings";
 import { sendMeetingReminders, sendRsvpNotifications } from "./rsvp-reminders";
 import { sendVolunteerAsks } from "./volunteers";
 import { sendOpenMeetingFyi } from "./open-meetings";
+import { sendMentorVisitReminders } from "./mentor-notices";
 import { sendCheckoutFollowUps } from "./checkout-reminders";
+import { sendCheckinReminders } from "./checkin-reminders";
+import { applyStandingLatesToNewMeetings } from "./standing-lates";
 import { sendRideAlerts, sendRideReminders, sendRideSignupReminders } from "./rides";
 import { createRsvpVisits } from "./rsvp-visits";
 import { applyAbsencesToNewMeetings } from "./absences";
@@ -23,6 +26,8 @@ export async function runTick(force = false) {
   await ensureScheduledMeetings(new Date(now));
   // Before any "Will you come?": students away on a planned absence are answered for first.
   await applyAbsencesToNewMeetings(new Date(now));
+  // Then standing late arrivals to weekly slots (they never overwrite an answer).
+  await applyStandingLatesToNewMeetings(new Date(now));
   await sendRsvpNotifications(new Date(now));
   await sendVolunteerAsks(new Date(now));
   await sendOpenMeetingFyi(new Date(now));
@@ -30,10 +35,12 @@ export async function runTick(force = false) {
   await checkMissingAlerts(new Date(now));
   await sendMeetingSummaries(new Date(now));
   await createRsvpVisits(new Date(now));
+  await sendCheckinReminders(new Date(now));
   await sendCheckoutFollowUps(new Date(now));
   await sendRideSignupReminders(new Date(now));
   await sendRideAlerts(new Date(now));
   await sendRideReminders(new Date(now));
+  await sendMentorVisitReminders(new Date(now));
   await run("DELETE FROM sessions WHERE expires_at < ?", nowIso());
 }
 

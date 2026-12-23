@@ -1,8 +1,8 @@
-import { inAudience, parseAudience } from "./audience";
+import { audienceMember, inAudience, parseAudience } from "./audience";
 import { all, run } from "./db";
 import { firstName, relativeDay } from "./format";
 import { getMeeting, meetingWindow, type Meeting } from "./meetings";
-import { listStudents, type Member } from "./members";
+import { listMembers, type Member } from "./members";
 import { pushToCaptains, pushToUsers } from "./push";
 import { getSettings, tz } from "./settings";
 import { addDays, localParts, zonedToUtc } from "./timeutil";
@@ -14,7 +14,7 @@ import { addDays, localParts, zonedToUtc } from "./timeutil";
 //   waiting    area: the waiting list for that area. A driver who signs up for it (or frees a seat) messages
 //              everyone waiting there once (ride_offers), and they can join with one tap or say no thanks.
 //   bus_1, bus_70  a bus route: no seat limit and no leaving time
-// Every student picks one of these. Mentors can drive; they're never asked to sign up. Every minute:
+// Everyone expected picks one of these, mentors included (they're asked like students). Every minute:
 //   sendRideSignupReminders  students who said they're coming but haven't signed up, every `rides_remind_every_hours`
 //   sendRideReminders        passengers and their driver 30 minutes before the car leaves; bus riders still
 //                            checked in at each bus's reminder time (Settings)
@@ -112,13 +112,13 @@ export async function canRide(user: { id: number; role: string }, m: Meeting, me
   return !!(await all("SELECT 1 FROM volunteers WHERE meeting_id = ? AND user_id = ?", m.id, user.id)).length;
 }
 
-/** Students who should say how they're getting home: invited (or volunteering), and not "can't come". */
+/** People who should say how they're getting home: invited (a mentor through any of their subteams) or volunteering, and not "can't come". */
 export async function expectedRiders(m: Meeting) {
   const audience = parseAudience(m.audience);
   const ids = async (sql: string) => new Set((await all<{ user_id: number }>(sql, m.id)).map((r) => r.user_id));
   const volunteers = await ids("SELECT user_id FROM volunteers WHERE meeting_id = ?");
   const notComing = await ids("SELECT user_id FROM rsvps WHERE meeting_id = ? AND response = 'no'");
-  return (await listStudents()).filter((s) => (volunteers.has(s.id) || inAudience(audience, s)) && !notComing.has(s.id));
+  return (await listMembers()).filter((s) => (volunteers.has(s.id) || inAudience(audience, audienceMember(s))) && !notComing.has(s.id));
 }
 
 /** Students checked in at some point on this date. */
@@ -254,15 +254,20 @@ export async function sendRideAlerts(now = new Date()) {
   }
 }
 
-type NoRide = { id: number; name: string; subteam: string | null; area?: string | null };
+type NoRide = { id: number; name: string; role: string; subteam: string | null; area?: string | null };
 
 async function alertNoRide(m: Meeting, unsigned: NoRide[], waiting: Ride[], now: Date) {
-  const people: NoRide[] = [...unsigned, ...waiting.map((w) => ({ id: w.user_id, name: w.name, subteam: w.subteam, area: w.area }))];
+  const people: NoRide[] = [...unsigned, ...waiting.map((w) => ({ id: w.user_id, name: w.name, role: w.role, subteam: w.subteam, area: w.area }))];
+  /** Students first, then mentors under their own heading. */
   const message = (list: NoRide[]) => {
-    const sorted = [...list].sort((a, b) => a.name.localeCompare(b.name));
-    const none = sorted.filter((p) => p.area === undefined).map((p) => p.name);
-    const wait = sorted.filter((p) => p.area !== undefined).map((p) => `${p.name} (${p.area})`);
-    return [none.length ? `Not signed up: ${none.join(", ")}.` : "", wait.length ? `Waiting for a driver: ${wait.join(", ")}.` : ""].filter(Boolean).join(" ");
+    const part = (group: NoRide[]) => {
+      const sorted = [...group].sort((a, b) => a.name.localeCompare(b.name));
+      const none = sorted.filter((p) => p.area === undefined).map((p) => p.name);
+      const wait = sorted.filter((p) => p.area !== undefined).map((p) => `${p.name} (${p.area})`);
+      return [none.length ? `Not signed up: ${none.join(", ")}.` : "", wait.length ? `Waiting for a driver: ${wait.join(", ")}.` : ""].filter(Boolean).join(" ");
+    };
+    const mentors = list.filter((p) => p.role === "mentor");
+    return [part(list.filter((p) => p.role !== "mentor")), mentors.length ? `Mentors: ${part(mentors)}` : ""].filter(Boolean).join(" ");
   };
   const title = (n: number) => `${n} without a ride home from ${m.title}`;
   await run("INSERT INTO alerts (kind, title, body, created_at) VALUES (?, ?, ?, ?)", "rides_missing", title(people.length), message(people), now.toISOString());
@@ -270,7 +275,7 @@ async function alertNoRide(m: Meeting, unsigned: NoRide[], waiting: Ride[], now:
     console.error("[orbit] rides alert push failed", err),
   );
   const bySubteam = new Map<string, NoRide[]>();
-  for (const p of people) if (p.subteam) bySubteam.set(p.subteam, [...(bySubteam.get(p.subteam) ?? []), p]);
+  for (const p of people) if (p.subteam && p.role !== "mentor") bySubteam.set(p.subteam, [...(bySubteam.get(p.subteam) ?? []), p]);
   for (const [subteam, list] of bySubteam) {
     const leads = (
       await all<{ id: number }>("SELECT id FROM users WHERE active = 1 AND role = 'member' AND subteam_lead = 1 AND subteam = ?", subteam)

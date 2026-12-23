@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { requireUser } from "@/lib/auth";
 import { run } from "@/lib/db";
+import { SUBTEAMS } from "@/lib/members";
 import { pushToUsers, saveSubscription } from "@/lib/push";
 
 type SubscriptionJSON = { endpoint?: string; keys?: { p256dh?: string; auth?: string } };
@@ -29,11 +30,27 @@ export async function setStaffAlerts(fd: FormData) {
   revalidatePath("/profile");
 }
 
-/** Subteam leads: turn on or off the notification when someone in their subteam can't come, is late or leaves early. */
+/**
+ * Subteam leads (their subteam) and mentors (every subteam they mentor): turn on or off the notification
+ * when a student in it can't come, is late or leaves early.
+ */
 export async function setSubteamAlerts(fd: FormData) {
   const me = await requireUser();
-  if (me.role !== "member" || !me.subteam_lead) return;
+  if (!((me.role === "member" && me.subteam_lead) || (me.role === "mentor" && !me.lead_mentor))) return;
   await run("UPDATE users SET subteam_alerts = ? WHERE id = ?", fd.get("on") === "1", me.id);
+  revalidatePath("/profile");
+}
+
+/** Lead mentors: the same notification, switched on or off for each main subteam. */
+export async function setSubteamAlertChoice(fd: FormData) {
+  const me = await requireUser();
+  const subteam = String(fd.get("subteam") ?? "");
+  if (me.role !== "mentor" || !me.lead_mentor || !SUBTEAMS.includes(subteam)) return;
+  if (fd.get("on") === "1") {
+    await run("INSERT INTO subteam_alert_choices (user_id, subteam) VALUES (?, ?) ON CONFLICT DO NOTHING", me.id, subteam);
+  } else {
+    await run("DELETE FROM subteam_alert_choices WHERE user_id = ? AND subteam = ?", me.id, subteam);
+  }
   revalidatePath("/profile");
 }
 

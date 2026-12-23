@@ -5,7 +5,7 @@ import { AutoRefresh, ConfirmButton, CopyButton, SubmitButton } from "@/componen
 import { AlertIcon, MonitorIcon, PlusIcon } from "@/components/icons";
 import { ExcuseButton, LeaveTag } from "@/components/leave-request";
 import { PushToggle } from "@/components/push-toggle";
-import { Avatar, Badge, Banner, Card, Empty, PageHeader, Stat } from "@/components/ui";
+import { AttendanceBadge, Avatar, Badge, Banner, Card, Empty, PageHeader, RsvpBadge, Stat } from "@/components/ui";
 import { alertsToday } from "@/lib/alerts";
 import { computeAttendance, summarize, type AttendanceEntry, type AttendanceSummary } from "@/lib/attendance";
 import { requireStaff } from "@/lib/auth";
@@ -52,7 +52,10 @@ async function MeetingPanel({ meeting, members }: { meeting: Meeting; members: M
   const now = new Date();
   const started = now >= start;
   const forWho = audienceLabel(parseAudience(meeting.audience));
-  const rows = [...((await computeAttendance([meeting])).get(meeting.id) ?? new Map<number, AttendanceEntry>())];
+  const everyone = [...((await computeAttendance([meeting])).get(meeting.id) ?? new Map<number, AttendanceEntry>())];
+  // The counts and lists are students; mentors get their own list at the bottom.
+  const rows = everyone.filter(([, e]) => !e.mentor);
+  const mentorRows = everyone.filter(([, e]) => e.mentor).sort(([a], [b]) => (members.get(a)?.name ?? "").localeCompare(members.get(b)?.name ?? ""));
   const by = (pred: (e: AttendanceEntry) => boolean) => rows.filter(([, e]) => pred(e)).map(([id]) => id);
 
   const coming = by((e) => e.rsvp?.response === "yes");
@@ -203,6 +206,29 @@ async function MeetingPanel({ meeting, members }: { meeting: Meeting; members: M
       ) : (
         !started && <p className="text-sm text-slate-500">RSVPs are off for this meeting.</p>
       )}
+
+      {mentorRows.length > 0 && (
+        <div className="mt-4 border-t border-slate-100 pt-4">
+          <div className="mb-2 text-xs font-semibold tracking-wide text-violet-600 uppercase">Mentors ({mentorRows.length})</div>
+          <ul className="space-y-1.5">
+            {mentorRows.map(([id, e]) => (
+              <li key={id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                <Link href={`/members/${id}`} className="hover:underline">
+                  {members.get(id)?.name ?? "?"}
+                </Link>
+                <span className="flex items-center gap-1.5">
+                  {e.firstIn && <span className="text-xs text-slate-500 tabular-nums">in {fmtTime(e.firstIn)}</span>}
+                  {started ? (
+                    <AttendanceBadge entry={e} />
+                  ) : (
+                    <RsvpBadge response={e.rsvp?.response} lateByMin={e.rsvp?.late_by_min} leavingEarly={e.rsvp?.leaving_early} />
+                  )}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </Card>
   );
 }
@@ -261,14 +287,14 @@ export default async function DashboardPage({ searchParams }: PageProps<"/dashbo
     .sort((a, b) => meetingWindow(a).start.getTime() - meetingWindow(b).start.getTime());
 
   const lowAttendance = [...summaries]
-    .filter(([id, s]) => memberMap.has(id) && s.meetings >= 3 && (s.rate ?? 1) < 0.7)
+    .filter(([id, s]) => students.has(id) && s.meetings >= 3 && (s.rate ?? 1) < 0.7)
     .sort((a, b) => (a[1].rate ?? 0) - (b[1].rate ?? 0))
     .slice(0, 8);
   const { missing_alert_min, flag_absences, flag_lates } = settings;
   /** Members whose count over the last 30 days reached the threshold from Settings (0 = off), highest first. */
   const flagged = (count: (s: AttendanceSummary) => number, threshold: number) =>
     threshold > 0
-      ? [...monthSummaries].filter(([id, s]) => memberMap.has(id) && count(s) >= threshold).sort((a, b) => count(b[1]) - count(a[1]))
+      ? [...monthSummaries].filter(([id, s]) => students.has(id) && count(s) >= threshold).sort((a, b) => count(b[1]) - count(a[1]))
       : [];
   const manyAbsences = flagged((s) => s.absent, flag_absences);
   const manyLates = flagged((s) => s.late, flag_lates);
@@ -320,7 +346,7 @@ export default async function DashboardPage({ searchParams }: PageProps<"/dashbo
         <Stat label="Team hours" value={fmtHours(teamMs)} hint={`${held.length} meetings · ${period.label}`} href="/hours" />
         <Stat
           label="Avg attendance"
-          value={pct(avgRate(summaries, memberMap))}
+          value={pct(avgRate(summaries, students))}
           hint={period.label}
           href="/members"
         />
@@ -508,7 +534,7 @@ export default async function DashboardPage({ searchParams }: PageProps<"/dashbo
             ) : (
               <ul className="space-y-2 text-sm">
                 {mentorsToday.map((e) => (
-                  <li key={`${e.kind}-${e.slotId ?? e.changeId}`} className={`flex items-center justify-between gap-2 ${e.skipped ? "text-slate-400" : ""}`}>
+                  <li key={`${e.kind}-${e.slotId ?? e.periodId ?? e.changeId}`} className={`flex items-center justify-between gap-2 ${e.skipped ? "text-slate-400" : ""}`}>
                     <Link href={`/members/${e.mentorId}`} className={`truncate hover:underline ${e.skipped ? "line-through" : ""}`}>
                       {e.name}
                     </Link>
@@ -545,7 +571,7 @@ export default async function DashboardPage({ searchParams }: PageProps<"/dashbo
   );
 }
 
-function avgRate(summaries: Awaited<ReturnType<typeof summarize>>, members: Map<number, Member>) {
-  const rates = [...summaries].filter(([id, s]) => members.has(id) && s.rate !== null).map(([, s]) => s.rate!);
+function avgRate(summaries: Awaited<ReturnType<typeof summarize>>, students: Set<number>) {
+  const rates = [...summaries].filter(([id, s]) => students.has(id) && s.rate !== null).map(([, s]) => s.rate!);
   return rates.length ? rates.reduce((a, b) => a + b, 0) / rates.length : null;
 }

@@ -79,6 +79,8 @@ export type Rsvp = {
   absence_id: number | null;
   /** Coming or Late but leaving before the end: their short reason; null when staying to the end. */
   leaving_early: string | null;
+  /** The standing late arrival that answered for them (standing-lates.ts); null once anyone answers by hand. */
+  standing_late_id: number | null;
 };
 
 export const WEEKDAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -155,12 +157,14 @@ export async function setRsvp(
   absenceId: number | null = null,
   /** Leaving early with this reason, or null for not; leave out to keep what they said before. */
   leavingEarly?: string | null,
+  /** The standing late arrival answering for them; any other answer clears it. */
+  standingLateId: number | null = null,
 ) {
   await run(
-    `INSERT INTO rsvps (meeting_id, user_id, response, note, late_by_min, responded_at, updated_by, absence_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO rsvps (meeting_id, user_id, response, note, late_by_min, responded_at, updated_by, absence_id, standing_late_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(meeting_id, user_id) DO UPDATE SET response = excluded.response, note = excluded.note,
        late_by_min = excluded.late_by_min, responded_at = excluded.responded_at, updated_by = excluded.updated_by,
-       absence_id = excluded.absence_id`,
+       absence_id = excluded.absence_id, standing_late_id = excluded.standing_late_id`,
     meetingId,
     userId,
     response,
@@ -169,6 +173,7 @@ export async function setRsvp(
     new Date().toISOString(),
     updatedBy,
     absenceId,
+    standingLateId,
   );
   // "Can't come" has no leaving early; otherwise change it only when given.
   if (response === "no" || leavingEarly !== undefined) {
