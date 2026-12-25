@@ -5,6 +5,8 @@ import { sendMeetingReminders, sendRsvpNotifications } from "./rsvp-reminders";
 import { sendVolunteerAsks } from "./volunteers";
 import { sendOpenMeetingFyi } from "./open-meetings";
 import { sendMentorVisitReminders } from "./mentor-notices";
+import { saveMentorPlans } from "./mentors";
+import { checkClosingMentors } from "./closing-mentor";
 import { sendCheckoutFollowUps } from "./checkout-reminders";
 import { sendCheckinReminders } from "./checkin-reminders";
 import { applyStandingLatesToNewMeetings } from "./standing-lates";
@@ -24,6 +26,8 @@ export async function runTick(force = false) {
   if (!force && now - lastTick < 30_000) return;
   lastTick = now;
   await ensureScheduledMeetings(new Date(now));
+  // Yesterday's plan is saved before anything asks who was expected then.
+  await saveMentorPlans(new Date(now));
   // Before any "Will you come?": students away on a planned absence are answered for first.
   await applyAbsencesToNewMeetings(new Date(now));
   // Then standing late arrivals to weekly slots (they never overwrite an answer).
@@ -41,6 +45,7 @@ export async function runTick(force = false) {
   await sendRideAlerts(new Date(now));
   await sendRideReminders(new Date(now));
   await sendMentorVisitReminders(new Date(now));
+  await checkClosingMentors(new Date(now));
   await run("DELETE FROM sessions WHERE expires_at < ?", nowIso());
 }
 

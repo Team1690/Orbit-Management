@@ -10,7 +10,8 @@ import { today } from "./periods";
 // they already answered "Can't come" (rsvps.standing_late_id links the answer); meetings added later
 // are answered on the next tick, if they haven't answered them. Their check-in reminder comes at the
 // arrival time (checkin-reminders.ts), and arriving by then isn't counted as a late (attendance.ts).
-// Deleting it removes the answers it gave to meetings that haven't started.
+// Deleting it removes the answers it gave to meetings that haven't started. Mentors don't use these:
+// at weekly meetings they're due when their planned visit starts (mentors.ts).
 
 export type StandingLate = { id: number; user_id: number; schedule_id: number; arrive_time: string; reason: string; created_at: string };
 export type StandingLateWithSlot = StandingLate & Pick<ScheduleRule, "weekday" | "start_time" | "end_time" | "title">;
@@ -20,7 +21,8 @@ const SLOT_COLUMNS = "l.*, s.weekday, s.start_time, s.end_time, s.title";
 /** Someone's standing lates with their weekly slot, in week order. */
 export function standingLatesOf(userId: number) {
   return all<StandingLateWithSlot>(
-    `SELECT ${SLOT_COLUMNS} FROM standing_lates l JOIN schedule s ON s.id = l.schedule_id WHERE l.user_id = ? ORDER BY s.weekday, s.start_time`,
+    `SELECT ${SLOT_COLUMNS} FROM standing_lates l JOIN schedule s ON s.id = l.schedule_id JOIN users u ON u.id = l.user_id
+      WHERE l.user_id = ? AND u.role <> 'mentor' ORDER BY s.weekday, s.start_time`,
     userId,
   );
 }
@@ -60,7 +62,8 @@ export async function applyStandingLate(s: StandingLate, replace: boolean, now =
 
 /** Answers meetings created since the standing lates were saved (the weekly slots run ahead). Called every minute. */
 export async function applyStandingLatesToNewMeetings(now = new Date()) {
-  for (const s of await all<StandingLate>("SELECT * FROM standing_lates")) await applyStandingLate(s, false, now);
+  const lates = await all<StandingLate>("SELECT l.* FROM standing_lates l JOIN users u ON u.id = l.user_id WHERE u.role <> 'mentor'");
+  for (const s of lates) await applyStandingLate(s, false, now);
 }
 
 /** Deletes a standing late and the answers it gave to meetings that haven't started. */

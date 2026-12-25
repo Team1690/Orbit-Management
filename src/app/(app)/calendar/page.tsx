@@ -1,6 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { CalendarPlan } from "@/components/calendar-plan";
+import { Reveal } from "@/components/client";
+import {
+  AddVisitForm,
+  EntryActions,
+  EntryBadges,
+  MyVisitAt,
+} from "@/components/mentor-visits";
 import {
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -17,13 +24,20 @@ import { isStaff, requireUser } from "@/lib/auth";
 import { all } from "@/lib/db";
 import { fmtDate } from "@/lib/format";
 import {
+  isWeekly,
   meetingsBetween,
   rsvpsFor,
   type Meeting,
   type Rsvp,
 } from "@/lib/meetings";
 import { SUBTEAMS, getMember, listMembers } from "@/lib/members";
-import { mentorPlan, type PlanEntry } from "@/lib/mentors";
+import {
+  mentorPlan,
+  visitDuring,
+  visitTimes,
+  withoutClosingMentor,
+  type PlanEntry,
+} from "@/lib/mentors";
 import { today } from "@/lib/periods";
 import { addDays, weekdayOf } from "@/lib/timeutil";
 import { volunteeredMeetingIds } from "@/lib/volunteers";
@@ -35,7 +49,9 @@ export const metadata: Metadata = { title: "Calendar" };
 // teams, are invited to, the ones they volunteered for, and every open meeting. Same rule as Home.
 // On top of the meetings: mentors' planned visits and people's planned absences. Captains and lead
 // mentors see everyone's; mentors and subteam leads their subteams'; everyone their own. Below, the
-// "Plan ahead" panel (calendar-plan.tsx) adds absences, standing lates and mentors' visit periods.
+// "Plan ahead" panel (calendar-plan.tsx) adds absences, standing lates and mentors' visits.
+// Mentors mark their visits to weekly meetings here: the day view has the form on each one. Captains and
+// lead mentors see the weekly meetings where no mentor stays until close in red.
 
 type Away = {
   id: number;
@@ -88,9 +104,10 @@ function addMeetingHref(date: string) {
   return `/meetings?date=${date}#new-meeting`;
 }
 
-/** Chip colours: cancelled struck through, open meetings green, optional gray, the rest blue. */
-function tone(m: Meeting) {
+/** Chip colours: cancelled struck through, no mentor until close red, open meetings green, optional gray, the rest blue. */
+function tone(m: Meeting, uncovered: boolean) {
   if (m.cancelled) return "bg-slate-100 text-slate-400 line-through";
+  if (uncovered) return "bg-rose-100 text-rose-800";
   if (m.open_to_all) return "bg-emerald-50 text-emerald-800";
   if (!m.mandatory) return "bg-slate-100 text-slate-700";
   return "bg-brand-50 text-brand-800";
@@ -139,7 +156,23 @@ export default async function CalendarPage({
   const forMe = (m: Meeting) =>
     volunteered.has(m.id) ||
     (!!who && inAudience(parseAudience(m.audience), who));
-  const meetings = inRange.filter((m) => seesAll || !!m.open_to_all || forMe(m));
+  const mentor = user.role === "mentor";
+  const days = Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000) + 1;
+  const plan = await mentorPlan(from, days);
+  const myEntries = new Map(
+    plan.map((d) => [d.date, d.entries.filter((e) => e.mentorId === user.id)]),
+  );
+  /** A weekly meeting the viewer, a mentor, has a visit during, whoever it's for. */
+  const visiting = (m: Meeting) =>
+    mentor &&
+    isWeekly(m) &&
+    (myEntries.get(m.date) ?? []).some((e) => visitDuring(e, m));
+  const meetings = inRange.filter(
+    (m) => seesAll || !!m.open_to_all || forMe(m) || visiting(m),
+  );
+  const uncovered = seesAll
+    ? await withoutClosingMentor(meetings)
+    : new Set<number>();
   const mine = new Map(
     (await rsvpsFor(meetings.map((m) => m.id)))
       .filter((r) => r.user_id === user.id)
@@ -176,9 +209,8 @@ export default async function CalendarPage({
   const visitTeams = (e: PlanEntry) =>
     e.kind === "period" ? (e.team ? [e.team] : SUBTEAMS) : teamsOf(e.mentorId);
 
-  const days = Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000) + 1;
   const visitsOn = new Map<string, PlanEntry[]>();
-  for (const day of await mentorPlan(from, days)) {
+  for (const day of plan) {
     const list = day.entries.filter((e) => canSee(e.mentorId, visitTeams(e)));
     if (list.length) visitsOn.set(day.date, list);
   }
@@ -202,7 +234,8 @@ export default async function CalendarPage({
     view === "day" && dayMeetings.length
       ? (
           await all<LateArrival>(
-            `SELECT user_id, schedule_id, arrive_time, reason FROM standing_lates WHERE schedule_id IN (${dayMeetings.map(() => "?").join(",")}) ORDER BY arrive_time`,
+            `SELECT l.user_id, l.schedule_id, l.arrive_time, l.reason FROM standing_lates l JOIN users u ON u.id = l.user_id
+              WHERE u.active = 1 AND u.role <> 'mentor' AND l.schedule_id IN (${dayMeetings.map(() => "?").join(",")}) ORDER BY l.arrive_time`,
             ...dayMeetings.map((m) => m.schedule_id!),
           )
         ).filter((l) => canSee(l.user_id, teamsOf(l.user_id)))
@@ -320,8 +353,8 @@ export default async function CalendarPage({
                           <li key={m.id}>
                             <Link
                               href={meetingHref(m)}
-                              title={`${m.start_time}–${m.end_time} ${m.title}${m.cancelled ? " (cancelled)" : ""}`}
-                              className={`block truncate rounded px-1 py-0.5 text-[10px] leading-tight font-medium sm:text-xs ${tone(m)}`}
+                              title={`${m.start_time}–${m.end_time} ${m.title}${m.cancelled ? " (cancelled)" : ""}${uncovered.has(m.id) ? " (no mentor until close)" : ""}`}
+                              className={`block truncate rounded px-1 py-0.5 text-[10px] leading-tight font-medium sm:text-xs ${tone(m, uncovered.has(m.id))}`}
                             >
                               <span className="tabular-nums">
                                 {m.start_time}
@@ -397,7 +430,7 @@ export default async function CalendarPage({
                       <li key={m.id}>
                         <Link
                           href={meetingHref(m)}
-                          className={`block rounded-lg px-2 py-1.5 text-xs ${tone(m)}`}
+                          className={`block rounded-lg px-2 py-1.5 text-xs ${tone(m, uncovered.has(m.id))}`}
                         >
                           <span className="block font-semibold tabular-nums">
                             {m.start_time}–{m.end_time}
@@ -408,25 +441,28 @@ export default async function CalendarPage({
                               Cancelled
                             </span>
                           ) : null}
+                          {uncovered.has(m.id) && (
+                            <span className="block font-semibold">
+                              No mentor until close
+                            </span>
+                          )}
                         </Link>
                       </li>
                     ))}
                     {coming(d).map((e) => (
-                      <li
-                        key={`v-${e.kind}-${e.mentorId}-${e.slotId ?? e.periodId ?? e.changeId}`}
-                      >
+                      <li key={`v-${e.key}`}>
                         <Link
                           href={href("day", d)}
-                          className="block rounded-lg bg-purple-50 px-2 py-1 text-xs text-purple-800"
+                          className="block rounded-lg bg-violet-50 px-2 py-1 text-xs text-violet-700"
                         >
                           <span className="font-semibold tabular-nums">
-                            {e.start}–{e.end}
+                            {visitTimes(e)}
                           </span>{" "}
                           <span className="break-words">
                             {nameOf(e.mentorId)}
                           </span>
                           {e.kind === "period" && (
-                            <span className="block text-purple-600">
+                            <span className="block text-violet-600">
                               Helping {e.team ?? "all subteams"}
                             </span>
                           )}
@@ -477,13 +513,40 @@ export default async function CalendarPage({
                     staff={seesAll}
                     expected={forMe(m)}
                     volunteered={volunteered.has(m.id)}
+                    uncovered={uncovered.has(m.id)}
+                    myVisits={
+                      mentor && isWeekly(m) && !m.cancelled
+                        ? (myEntries.get(m.date) ?? [])
+                        : null
+                    }
+                    today={t}
                   />
                 </li>
               ))}
             </ul>
           )}
+          {mentor && date >= t && dayMeetings.length === 0 && (
+            <Card title="My visit">
+              {(myEntries.get(date) ?? []).length === 0 && (
+                <p className="mb-3 text-sm text-slate-600">
+                  Coming in on this day? Mark when, so the team knows.
+                </p>
+              )}
+              <Reveal
+                label={
+                  (myEntries.get(date) ?? []).length
+                    ? "Mark another visit"
+                    : "Mark my visit"
+                }
+              >
+                <AddVisitForm date={date} minDate={t} button="Mark my visit" />
+              </Reveal>
+            </Card>
+          )}
           <DayPlans
             visits={visitsOn.get(date) ?? []}
+            date={date}
+            editable={date >= t}
             away={awayOn(date)}
             lates={lates.filter((l) => !awayOn(date).some((a) => a.user_id === l.user_id))}
             meetings={dayMeetings}
@@ -507,9 +570,15 @@ export default async function CalendarPage({
           <span className="size-2.5 rounded-sm bg-slate-200" /> Optional or
           cancelled
         </span>
+        {seesAll && (
+          <span className="flex items-center gap-1.5">
+            <span className="size-2.5 rounded-sm bg-rose-200" /> No mentor
+            until close
+          </span>
+        )}
         {showOverlays && (
           <span className="flex items-center gap-1.5">
-            <span className="size-2.5 rounded-sm bg-purple-100" /> Mentors
+            <span className="size-2.5 rounded-sm bg-violet-200" /> Mentors
             coming
           </span>
         )}
@@ -545,9 +614,9 @@ function MonthChips({
         <Link
           href={href("day", date)}
           title={visits
-            .map((e) => `${nameOf(e.mentorId)} ${e.start}–${e.end}`)
+            .map((e) => `${nameOf(e.mentorId)} ${visitTimes(e)}`)
             .join("\n")}
-          className="rounded bg-purple-50 px-1 py-0.5 text-[10px] leading-tight font-medium text-purple-800 sm:text-xs"
+          className="rounded bg-violet-50 px-1 py-0.5 text-[10px] leading-tight font-medium text-violet-700 sm:text-xs"
         >
           {onlyMe(visits.map((e) => e.mentorId)) ? (
             "You"
@@ -585,6 +654,8 @@ function MonthChips({
 /** The day view's plans: mentors coming (and who can't after all), who's away, and who comes late every week. */
 function DayPlans({
   visits,
+  date,
+  editable,
   away,
   lates,
   meetings,
@@ -594,6 +665,9 @@ function DayPlans({
   me,
 }: {
   visits: PlanEntry[];
+  date: string;
+  /** Today or later: your own visits can still be changed (the ones during a weekly meeting, on its card above). */
+  editable: boolean;
   away: Away[];
   lates: LateArrival[];
   meetings: Meeting[];
@@ -611,8 +685,8 @@ function DayPlans({
           <ul className="space-y-2.5">
             {visits.map((e) => (
               <li
-                key={`${e.kind}-${e.mentorId}-${e.slotId ?? e.periodId ?? e.changeId}`}
-                className={`flex items-center gap-3 ${e.skipped ? "opacity-60" : ""}`}
+                key={e.key}
+                className={`flex flex-wrap items-center gap-3 ${e.skipped ? "opacity-60" : ""}`}
               >
                 <Avatar name={e.name} size={32} />
                 <div className="min-w-0 flex-1 text-sm">
@@ -623,23 +697,20 @@ function DayPlans({
                       {nameOf(e.mentorId)}
                     </span>
                     <span className="text-xs text-slate-500">{e.subteam}</span>
-                    {e.kind === "period" && (
-                      <Badge tone="purple">
-                        Helping {e.team ?? "all subteams"}
-                      </Badge>
-                    )}
-                    {e.kind === "extra" && (
-                      <Badge tone="blue">Extra visit</Badge>
-                    )}
-                    {e.skipped && <Badge tone="red">Can&apos;t come</Badge>}
+                    <EntryBadges entry={e} />
                   </div>
                   <div className="text-xs text-slate-500">
                     <span className="font-medium text-slate-700 tabular-nums">
-                      {e.start}–{e.end}
+                      {visitTimes(e)}
                     </span>
                     {e.note && ` · ${e.note}`}
                   </div>
                 </div>
+                {editable &&
+                  e.mentorId === me &&
+                  !meetings.some((m) => visitDuring(e, m)) && (
+                  <EntryActions entry={e} date={date} />
+                )}
               </li>
             ))}
           </ul>
@@ -707,6 +778,9 @@ function DayMeeting({
   staff,
   expected,
   volunteered,
+  uncovered,
+  myVisits,
+  today: t,
 }: {
   meeting: Meeting;
   rsvp: Rsvp | undefined;
@@ -714,10 +788,17 @@ function DayMeeting({
   /** Expected at this meeting: shows their own answer. */
   expected: boolean;
   volunteered: boolean;
+  /** No mentor stays until it closes (shown to captains and lead mentors). */
+  uncovered: boolean;
+  /** For mentors at a weekly meeting: their visits that day, instead of an answer. */
+  myVisits: PlanEntry[] | null;
+  today: string;
 }) {
   const audience = audienceLabel(parseAudience(m.audience));
   return (
-    <section className={`card card-pad ${m.cancelled ? "opacity-70" : ""}`}>
+    <section
+      className={`card card-pad ${m.cancelled ? "opacity-70" : ""} ${uncovered ? "border-rose-300" : ""}`}
+    >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
           <div className="text-sm font-semibold text-brand-700 tabular-nums">
@@ -729,7 +810,7 @@ function DayMeeting({
             {m.title}
           </h2>
         </div>
-        {expected && m.rsvp && !m.cancelled ? (
+        {expected && m.rsvp && !m.cancelled && !myVisits ? (
           <RsvpBadge
             response={rsvp?.response}
             lateByMin={rsvp?.late_by_min}
@@ -739,6 +820,7 @@ function DayMeeting({
       </div>
       <div className="mt-2 flex flex-wrap gap-1.5">
         {m.cancelled ? <Badge tone="red">Cancelled</Badge> : null}
+        {uncovered ? <Badge tone="red">No mentor until close</Badge> : null}
         {m.open_to_all ? <Badge tone="green">Open to everyone</Badge> : null}
         {!m.mandatory ? <Badge>Optional</Badge> : null}
         {volunteered ? <Badge tone="purple">You volunteered</Badge> : null}
@@ -749,6 +831,7 @@ function DayMeeting({
           {m.notes}
         </p>
       )}
+      {myVisits && <MyVisitAt meeting={m} entries={myVisits} today={t} />}
       {staff && (
         <Link
           href={`/meetings/${m.id}`}

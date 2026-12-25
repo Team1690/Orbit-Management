@@ -60,3 +60,39 @@ export function TimeInput({
     </span>
   );
 }
+
+/**
+ * When a mentor leaves: a time, or "Until close" (submits `until_close` instead; the end of that day's
+ * last meeting). Has its own label, since a checkbox can't sit inside a Field's.
+ */
+export function LeaveInput({
+  defaultValue = "",
+  defaultUntilClose = false,
+  compact = false,
+  className = "",
+}: {
+  defaultValue?: string;
+  defaultUntilClose?: boolean;
+  compact?: boolean;
+  className?: string;
+}) {
+  const [untilClose, setUntilClose] = useState(defaultUntilClose);
+  return (
+    <div className={className} role="group" aria-label="Leave">
+      {!compact && <span className="label">Leave</span>}
+      <span className={`flex flex-wrap items-center gap-x-3 gap-y-1.5 ${compact ? "text-xs" : "min-h-10 text-sm"}`}>
+        {!untilClose && <TimeInput name="end_time" defaultValue={defaultUntilClose ? "" : defaultValue} required compact={compact} aria-label="Leave" />}
+        <label className="flex cursor-pointer items-center gap-1.5 whitespace-nowrap">
+          <input
+            type="checkbox"
+            name="until_close"
+            checked={untilClose}
+            onChange={(e) => setUntilClose(e.target.checked)}
+            className={compact ? "size-3.5 accent-brand-600" : "size-4 accent-brand-600"}
+          />
+          Until close
+        </label>
+      </span>
+    </div>
+  );
+}

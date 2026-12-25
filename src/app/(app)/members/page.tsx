@@ -4,12 +4,14 @@ import { AutoRefresh } from "@/components/client";
 import { ClockIcon, CopyIcon, PlusIcon } from "@/components/icons";
 import { ExcuseButton, LeaveTag } from "@/components/leave-request";
 import { MachineBadges } from "@/components/member-fields";
+import { FILTER_FORM_CLASS, MemberFilterFields } from "@/components/member-filter";
 import { Avatar, Badge, Card, Empty, PageHeader } from "@/components/ui";
-import { summarize, summaryFor } from "@/lib/attendance";
+import { summaryFor } from "@/lib/attendance";
 import { requireStaff } from "@/lib/auth";
 import { fmtHours, fmtTime, pct } from "@/lib/format";
-import { meetingsBetween } from "@/lib/meetings";
-import { EXTRA_TEAMS, GRADES, MACHINES, MACHINE_LEVELS, SUBTEAMS, hasMachineTag, isMachineLevel, listMembers, roleLabel, type Member } from "@/lib/members";
+import { matchesFilter, param, rank, readMemberFilter } from "@/lib/member-filter";
+import { GRADES, SUBTEAMS, listMembers, roleLabel, type Member } from "@/lib/members";
+import { periodTotals } from "@/lib/mentor-attendance";
 import { currentPeriod, today } from "@/lib/periods";
 import { hoursByUser, presentNow } from "@/lib/visits";
 
@@ -33,41 +35,21 @@ const SORTS = [
   { value: "subteam", label: "Sort: subteam" },
 ];
 
-/** A value's place in a fixed order (grades, subteams); unknown or empty values go last. */
-function rank(order: string[], value: string | null) {
-  return value && order.includes(value) ? order.indexOf(value) : order.length;
-}
-
 export default async function MembersPage({ searchParams }: PageProps<"/members">) {
   await requireStaff();
   const sp = await searchParams;
-  const q = typeof sp.q === "string" ? sp.q.trim().toLowerCase() : "";
-  const subteam = typeof sp.subteam === "string" ? sp.subteam : "";
-  const filter = typeof sp.filter === "string" ? sp.filter : "";
-  // A machine tag, "CNC:guide". "…:capable" also lists that machine's guides.
-  const [tagMachine = "", tagLevel = ""] = typeof sp.tag === "string" ? sp.tag.split(":") : [];
-  const tag = MACHINES.includes(tagMachine) && isMachineLevel(tagLevel) ? `${tagMachine}:${tagLevel}` : "";
-  const sort = typeof sp.sort === "string" && SORTS.some((o) => o.value === sp.sort) ? sp.sort : "";
+  const f = readMemberFilter(sp);
+  const sort = SORTS.some((o) => o.value === sp.sort) ? param(sp, "sort") : "";
 
   const period = await currentPeriod();
   const hours = await hoursByUser(period.from, period.to);
-  const summaries = await summarize(await meetingsBetween(period.startDate, today(), false));
+  const summaries = await periodTotals(period.startDate, today());
   const present = await presentNow();
   const here = new Set(present.map((p) => p.user_id));
   const askingToLeave = present.filter((p) => p.excuse_requested_at);
   const asking = new Map(askingToLeave.map((p) => [p.user_id, p.excuse_requested_at!]));
 
-  const members = (await listMembers({ includeInactive: filter === "inactive" })).filter((m) => {
-    if (filter === "inactive" && m.active) return false;
-    if (filter === "captains" && m.role !== "captain") return false;
-    if (filter === "mentors" && m.role !== "mentor") return false;
-    if (filter === "here" && !here.has(m.id)) return false;
-    if (filter === "not_joined" && m.has_password) return false;
-    if (subteam && !m.subteams.includes(subteam) && !m.teams.includes(subteam)) return false;
-    if (tag && isMachineLevel(tagLevel) && !hasMachineTag(m, tagMachine, tagLevel)) return false;
-    if (q && !`${m.name} ${m.email} ${m.phone ?? ""}`.toLowerCase().includes(q)) return false;
-    return true;
-  });
+  const members = (await listMembers({ includeInactive: f.filter === "inactive" })).filter((m) => matchesFilter(m, f, here));
 
   // The list comes sorted by name, which also breaks ties.
   const hoursOf = (m: Member) => hours.get(m.id)?.ms ?? 0;
@@ -85,10 +67,7 @@ export default async function MembersPage({ searchParams }: PageProps<"/members"
   /** The same list sorted another way: a column heading's link. */
   const sortHref = (value: string) => {
     const p = new URLSearchParams();
-    if (q) p.set("q", q);
-    if (subteam) p.set("subteam", subteam);
-    if (tag) p.set("tag", tag);
-    if (filter) p.set("filter", filter);
+    for (const [k, v] of Object.entries(f)) if (v) p.set(k, v);
     if (value) p.set("sort", value);
     return `/members${p.size ? `?${p}` : ""}`;
   };
@@ -120,42 +99,8 @@ export default async function MembersPage({ searchParams }: PageProps<"/members"
         }
       />
 
-      {/* Phones: search on its own row, then two controls per row. */}
-      <form className="mb-4 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
-        <input name="q" defaultValue={q} placeholder="Search name, email, phone" className="input col-span-2 sm:max-w-xs sm:flex-1" />
-        <select name="subteam" defaultValue={subteam} className="input sm:w-auto">
-          <option value="">All teams</option>
-          <optgroup label="Subteams">
-            {SUBTEAMS.map((s) => (
-              <option key={s}>{s}</option>
-            ))}
-          </optgroup>
-          <optgroup label="Also on">
-            {EXTRA_TEAMS.map((s) => (
-              <option key={s}>{s}</option>
-            ))}
-          </optgroup>
-        </select>
-        <select name="tag" defaultValue={tag} className="input sm:w-auto" aria-label="Machine">
-          <option value="">All machines</option>
-          {MACHINES.map((machine) => (
-            <optgroup key={machine} label={machine}>
-              {Object.entries(MACHINE_LEVELS).map(([level, label]) => (
-                <option key={level} value={`${machine}:${level}`}>
-                  {machine} {label}
-                  {level === "capable" ? " (and guides)" : ""}
-                </option>
-              ))}
-            </optgroup>
-          ))}
-        </select>
-        <select name="filter" defaultValue={filter} className="input sm:w-auto">
-          {FILTERS.map((f) => (
-            <option key={f.value} value={f.value}>
-              {f.label}
-            </option>
-          ))}
-        </select>
+      <form className={`mb-4 ${FILTER_FORM_CLASS}`}>
+        <MemberFilterFields value={f} people={FILTERS} />
         <select name="sort" defaultValue={sort} className="input sm:w-auto" aria-label="Sort">
           {SORTS.map((o) => (
             <option key={o.value} value={o.value}>

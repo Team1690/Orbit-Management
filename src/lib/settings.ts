@@ -22,11 +22,13 @@ export type Settings = {
   missed_checkout_hours: number;
   /** Mentors get a reminder this many hours before each visit they announced (0 = off). */
   mentor_reminder_hours: number;
-  /** Mentors, and members who always arrive late to a weekly meeting, get "time to check in" when they're due and every this many hours after (0 = off). */
+  /** Hours before a weekly meeting when captains and lead mentors hear that no mentor stays until close (0 = off). */
+  closing_alert_hours: number;
+  /** Mentors with a planned visit, and members who always arrive late to a weekly meeting, get "time to check in" when they're due and every this many hours after (0 = off). */
   checkin_remind_every_hours: number;
   /** Hours before a rides meeting ends when captains and subteam leads get who has no ride home yet (0 = off). */
   rides_alert_hours: number;
-  /** Students who said they're coming to a rides meeting but haven't signed up get a reminder this often (0 = off). */
+  /** People who are coming to a rides meeting but haven't signed up get a reminder this often (0 = off). */
   rides_remind_every_hours: number;
   /** "HH:MM": students signed up for bus route 1 who haven't checked out yet get a reminder then. */
   bus_1_reminder: string;
@@ -66,6 +68,7 @@ const DEFAULTS: Omit<Settings, "qr_secret" | "display_key"> = {
   checkout_remind_every_hours: 1,
   missed_checkout_hours: 4,
   mentor_reminder_hours: 3,
+  closing_alert_hours: 48,
   checkin_remind_every_hours: 1,
   rides_alert_hours: 2,
   rides_remind_every_hours: 12,
@@ -94,6 +97,7 @@ const NUMERIC = new Set([
   "checkout_remind_every_hours",
   "missed_checkout_hours",
   "mentor_reminder_hours",
+  "closing_alert_hours",
   "checkin_remind_every_hours",
   "rides_alert_hours",
   "rides_remind_every_hours",

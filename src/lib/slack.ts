@@ -1,8 +1,9 @@
-import { computeAttendance } from "./attendance";
+import { computeAttendance, type AttendanceEntry } from "./attendance";
 import { all, run } from "./db";
 import { fmtDate, fmtTime } from "./format";
 import { lateByLabel } from "./late-by";
-import { meetingWindow, meetingsBetween, type Meeting } from "./meetings";
+import { isWeekly, meetingWindow, meetingsBetween, type Meeting } from "./meetings";
+import { visitTimes } from "./mentors";
 import { getSettings } from "./settings";
 import { addDays, localParts } from "./timeutil";
 
@@ -40,7 +41,11 @@ function escape(text: string) {
 
 async function summaryText(m: Meeting) {
   const { start, end } = meetingWindow(m);
-  const rows = [...((await computeAttendance([m])).get(m.id) ?? new Map())];
+  const everyone = [...((await computeAttendance([m])).get(m.id) ?? new Map<number, AttendanceEntry>())];
+  // Mentors come to weekly meetings by their planned visits, not an answer.
+  const byVisit = (e: AttendanceEntry) => e.mentor && isWeekly(m);
+  const rows = everyone.filter(([, e]) => !byVisit(e));
+  const visiting = everyone.filter(([, e]) => byVisit(e) && e.visit);
   const names = new Map((await all<{ id: number; name: string }>("SELECT id, name FROM users")).map((u) => [u.id, u.name]));
   const byName = (a: number, b: number) => (names.get(a) ?? "").localeCompare(names.get(b) ?? "");
   const no = rows.filter(([, e]) => e.rsvp?.response === "no").map(([id]) => id).sort(byName);
@@ -59,6 +64,9 @@ async function summaryText(m: Meeting) {
   );
   const leaving = rows.filter(([, e]) => e.rsvp?.leaving_early && e.rsvp.response !== "no").map(([id]) => id).sort(byName);
   if (leaving.length) lines.push(`:door: *Leaving early (${leaving.length}):* ${leaving.map((id) => escape(names.get(id) ?? "?")).join(", ")}`);
+  if (visiting.length) {
+    lines.push(`:toolbox: *Mentors (${visiting.length}):* ${visiting.map(([id, e]) => `${escape(names.get(id) ?? "?")} (${visitTimes(e.visit!)})`).join(", ")}`);
+  }
   lines.push(`:white_check_mark: Coming on time: ${coming} · No answer yet: ${noAnswer}`);
   return lines.join("\n");
 }

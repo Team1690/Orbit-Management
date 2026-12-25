@@ -37,6 +37,8 @@ export type Meeting = {
   /** Students sign up for a ride home (rides.ts). */
   rides: number;
   rides_alert_at: string | null;
+  /** Weekly meetings: when captains and lead mentors were told no mentor stays until close (closing-mentor.ts). */
+  closing_alert_at: string | null;
 };
 
 export type SlotApplies = "all" | "in_season" | "off_season";
@@ -84,6 +86,11 @@ export type Rsvp = {
 };
 
 export const WEEKDAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+/** A meeting from the weekly schedule. Mentors come to these by their planned visits (mentors.ts), without an RSVP. */
+export function isWeekly(m: Pick<Meeting, "schedule_id">) {
+  return m.schedule_id !== null;
+}
 
 export function meetingWindow(m: Pick<Meeting, "date" | "start_time" | "end_time">) {
   const zone = tz();

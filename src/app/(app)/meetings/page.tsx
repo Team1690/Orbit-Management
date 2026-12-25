@@ -8,8 +8,9 @@ import { computeAttendance } from "@/lib/attendance";
 import { audienceLabel, audienceMember, inAudience, parseAudience } from "@/lib/audience";
 import { requireStaff } from "@/lib/auth";
 import { fmtDate, fmtTime, relativeDay } from "@/lib/format";
-import { APPLIES_LABEL, WEEKDAY_NAMES, listSchedule, meetingWindow, meetingsBetween, rsvpsFor, seasonKindOn, type Meeting } from "@/lib/meetings";
+import { APPLIES_LABEL, WEEKDAY_NAMES, isWeekly, listSchedule, meetingWindow, meetingsBetween, rsvpsFor, seasonKindOn, type Meeting } from "@/lib/meetings";
 import { listMembers } from "@/lib/members";
+import { meetingMentors } from "@/lib/mentors";
 import { today } from "@/lib/periods";
 import { getSettings } from "@/lib/settings";
 import { runTick } from "@/lib/tick";
@@ -49,12 +50,19 @@ export default async function MeetingsPage({ searchParams }: PageProps<"/meeting
   const upcoming = (await meetingsBetween(t, addDays(t, schedule_days_ahead))).filter((m) => meetingWindow(m).end > now);
   const slots = await slotsFor(upcoming.map((m) => m.id));
   const volunteers = await volunteersFor(upcoming.map((m) => m.id));
-  /** The people a meeting is for (mentors through their subteams): its audience plus its volunteers. */
+  /**
+   * The people asked for an answer: the meeting's audience (mentors through their subteams) plus its
+   * volunteers. Mentors come to weekly meetings by their planned visits instead.
+   */
   const expected = (m: Meeting) => {
     const audience = parseAudience(m.audience);
     const extra = new Set((volunteers.get(m.id) ?? []).map((v) => v.user_id));
-    return new Set(people.filter((s) => extra.has(s.id) || inAudience(audience, audienceMember(s))).map((s) => s.id));
+    const asked = isWeekly(m) ? students : people;
+    return new Set(asked.filter((s) => extra.has(s.id) || inAudience(audience, audienceMember(s))).map((s) => s.id));
   };
+  const mentors = await meetingMentors(upcoming.filter(isWeekly));
+  /** A weekly meeting where no mentor stays until it closes. */
+  const uncovered = (m: Meeting) => isWeekly(m) && !m.cancelled && !mentors.get(m.id)?.closing;
 
   const invited = new Map(upcoming.map((m) => [m.id, expected(m)]));
   const counts = new Map<number, { yes: number; late: number; no: number }>();
@@ -89,7 +97,10 @@ export default async function MeetingsPage({ searchParams }: PageProps<"/meeting
                   const answered = c.yes + c.late + c.no;
                   return (
                     <li key={m.id}>
-                      <Link href={`/meetings/${m.id}`} className="flex items-center gap-3 px-4 py-3 hover:bg-slate-50 sm:px-5">
+                      <Link
+                        href={`/meetings/${m.id}`}
+                        className={`flex items-center gap-3 px-4 py-3 sm:px-5 ${uncovered(m) ? "border-l-4 border-rose-500 bg-rose-50 hover:bg-rose-100" : "hover:bg-slate-50"}`}
+                      >
                         <div className="w-16 shrink-0 text-center">
                           <div className="text-xs font-semibold text-brand-600 uppercase">{relativeDay(m.date).split(" ")[0]}</div>
                           <div className="text-sm font-bold">{fmtDate(m.date).split(" ").slice(1).join(" ")}</div>
@@ -99,7 +110,13 @@ export default async function MeetingsPage({ searchParams }: PageProps<"/meeting
                             {m.title}
                           </div>
                           <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
-                            {fmtTime(start)}–{fmtTime(end)} <MeetingFlags m={m} />
+                            {fmtTime(start)}–{fmtTime(end)} {uncovered(m) && <Badge tone="red">No mentor until close</Badge>}
+                            <MeetingFlags m={m} />
+                            {isWeekly(m) && !m.cancelled && !!mentors.get(m.id)?.coming.length && (
+                              <Badge tone="purple">
+                                {mentors.get(m.id)!.coming.length} mentor{mentors.get(m.id)!.coming.length === 1 ? "" : "s"}
+                              </Badge>
+                            )}
                             {slots.has(m.id) && (
                               <Badge tone="purple">
                                 Volunteers {volunteers.get(m.id)?.length ?? 0}/{slots.get(m.id)!.reduce((n, sl) => n + sl.wanted, 0)}

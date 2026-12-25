@@ -3,13 +3,15 @@
 import { revalidatePath } from "next/cache";
 import { requireUser } from "@/lib/auth";
 import { one, run, tx } from "@/lib/db";
-import { DATE_RE, TIME_RE, optStr, str, type FormState } from "@/lib/forms";
+import { DATE_RE, TIME_RE, bool, optStr, str, type FormState } from "@/lib/forms";
 import { fmtDate } from "@/lib/format";
 import { today } from "@/lib/periods";
-import { addDays, weekdayOf } from "@/lib/timeutil";
+import { tz } from "@/lib/settings";
+import { addDays, localParts, weekdayOf } from "@/lib/timeutil";
 import { notifyMentorScheduleChange } from "@/lib/mentor-notices";
 import { EXTRA_TEAMS, SUBTEAMS } from "@/lib/members";
-import { periodDaysLabel } from "@/lib/mentors";
+import { WEEKDAY_NAMES } from "@/lib/meetings";
+import { UNTIL_CLOSE_END, mentorPlan, periodDaysLabel, rowTimes, visitTimes, type PlanEntry } from "@/lib/mentors";
 import { readVisitTimes } from "@/lib/visits";
 
 async function requireMentor() {
@@ -18,11 +20,51 @@ async function requireMentor() {
   return user;
 }
 
+const TIMES_ERROR = 'Enter when you arrive, and a later time you leave (or "Until close").';
+
+/** A visit's times from a form: arriving, and leaving at a time or "until close". */
 function readTimes(fd: FormData) {
   const start = str(fd, "start_time");
-  const end = str(fd, "end_time");
+  const untilClose = bool(fd, "until_close");
+  const end = untilClose ? UNTIL_CLOSE_END : str(fd, "end_time");
   if (!TIME_RE.test(start) || !TIME_RE.test(end) || end <= start) return null;
-  return { start, end };
+  return { start, end, untilClose };
+}
+
+/**
+ * Today's visit from a weekly time or period, once it has started. When that weekly time or period is
+ * removed, the visit is kept as a visit of its own, so what already happened today still counts.
+ */
+async function startedToday(userId: number, isIt: (e: PlanEntry) => boolean) {
+  const [{ entries }] = await mentorPlan(today(), 1);
+  const now = localParts(new Date(), tz()).time;
+  return entries.find((e) => e.mentorId === userId && !e.skipped && isIt(e) && e.start <= now) ?? null;
+}
+
+function keepToday(userId: number, e: PlanEntry) {
+  return run(
+    "INSERT INTO mentor_changes (user_id, date, kind, start_time, end_time, until_close, note, created_at) VALUES (?, ?, 'extra', ?, ?, ?, ?, ?)",
+    userId,
+    today(),
+    e.start,
+    e.untilClose ? UNTIL_CLOSE_END : e.end,
+    e.untilClose,
+    e.note,
+    new Date().toISOString(),
+  );
+}
+
+function addSlot(userId: number, weekday: number, times: NonNullable<ReturnType<typeof readTimes>>, note: string | null | undefined) {
+  return run(
+    "INSERT INTO mentor_slots (user_id, weekday, start_time, end_time, until_close, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    userId,
+    weekday,
+    times.start,
+    times.end,
+    times.untilClose,
+    note,
+    new Date().toISOString(),
+  );
 }
 
 export async function addMentorSlot(_: FormState, fd: FormData): Promise<FormState> {
@@ -30,15 +72,8 @@ export async function addMentorSlot(_: FormState, fd: FormData): Promise<FormSta
   const weekday = Number(fd.get("weekday"));
   const times = readTimes(fd);
   if (!(weekday >= 0 && weekday <= 6)) return { error: "Pick a day." };
-  if (!times) return { error: "Enter when you arrive and a later time you leave." };
-  await run(
-    "INSERT INTO mentor_slots (user_id, weekday, start_time, end_time, note) VALUES (?, ?, ?, ?, ?)",
-    me.id,
-    weekday,
-    times.start,
-    times.end,
-    optStr(fd, "note")?.slice(0, 200),
-  );
+  if (!times) return { error: TIMES_ERROR };
+  await addSlot(me.id, weekday, times, optStr(fd, "note")?.slice(0, 200));
   revalidatePath("/", "layout");
   return { message: "Added to your weekly schedule." };
 }
@@ -48,23 +83,41 @@ export async function updateMentorSlot(slotId: number, _: FormState, fd: FormDat
   const weekday = Number(fd.get("weekday"));
   const times = readTimes(fd);
   if (!(weekday >= 0 && weekday <= 6)) return { error: "Pick a day." };
-  if (!times) return { error: "Enter when you arrive and a later time you leave." };
-  await run(
-    "UPDATE mentor_slots SET weekday = ?, start_time = ?, end_time = ?, note = ? WHERE id = ? AND user_id = ?",
-    weekday,
-    times.start,
-    times.end,
-    optStr(fd, "note")?.slice(0, 200),
-    slotId,
-    me.id,
-  );
+  if (!times) return { error: TIMES_ERROR };
+  const before = await one<{ weekday: number }>("SELECT weekday FROM mentor_slots WHERE id = ? AND user_id = ?", slotId, me.id);
+  if (!before) return { error: "That weekly time was removed." };
+  const moved = before.weekday !== weekday;
+  const started = moved ? await startedToday(me.id, (e) => e.slotId === slotId) : null;
+  await tx(async () => {
+    if (started) await keepToday(me.id, started);
+    // Moved to another day, it starts fresh there (created_at), so today isn't expected after the fact.
+    await run(
+      `UPDATE mentor_slots SET weekday = ?, start_time = ?, end_time = ?, until_close = ?, note = ?,
+              created_at = CASE WHEN weekday = ? THEN created_at ELSE ? END
+        WHERE id = ? AND user_id = ?`,
+      weekday,
+      times.start,
+      times.end,
+      times.untilClose,
+      optStr(fd, "note")?.slice(0, 200),
+      weekday,
+      new Date().toISOString(),
+      slotId,
+      me.id,
+    );
+  });
   revalidatePath("/", "layout");
   return { message: "Saved." };
 }
 
 export async function removeMentorSlot(fd: FormData) {
   const me = await requireMentor();
-  await run("DELETE FROM mentor_slots WHERE id = ? AND user_id = ?", Number(fd.get("id")), me.id);
+  const id = Number(fd.get("id"));
+  const started = await startedToday(me.id, (e) => e.slotId === id);
+  await tx(async () => {
+    const removed = await run("DELETE FROM mentor_slots WHERE id = ? AND user_id = ?", id, me.id);
+    if (started && removed.changes > 0) await keepToday(me.id, started);
+  });
   revalidatePath("/", "layout");
 }
 
@@ -73,8 +126,8 @@ export async function skipMentorSlot(fd: FormData) {
   const me = await requireMentor();
   const slotId = Number(fd.get("slot_id"));
   const date = str(fd, "date");
-  const slot = await one<{ weekday: number; start_time: string; end_time: string }>(
-    "SELECT weekday, start_time, end_time FROM mentor_slots WHERE id = ? AND user_id = ?",
+  const slot = await one<{ weekday: number; start_time: string; end_time: string; until_close: number }>(
+    "SELECT weekday, start_time, end_time, until_close FROM mentor_slots WHERE id = ? AND user_id = ?",
     slotId,
     me.id,
   );
@@ -84,7 +137,7 @@ export async function skipMentorSlot(fd: FormData) {
     await run("INSERT INTO mentor_changes (user_id, date, kind, slot_id) VALUES (?, ?, 'skip', ?)", me.id, date, slotId);
     return true;
   });
-  if (added) await notifyMentorScheduleChange(me, "can't come", date, `Usually there ${slot.start_time}–${slot.end_time}.`);
+  if (added) await notifyMentorScheduleChange(me, "can't come", date, `Usually there ${rowTimes(slot)}.`);
   revalidatePath("/", "layout");
 }
 
@@ -104,18 +157,19 @@ export async function addMentorPeriod(_: FormState, fd: FormData): Promise<FormS
   if (end < today()) return { error: "Those dates are already over." };
   if (end > addDays(start, 180)) return { error: "Add at most six months at a time." };
   if (weekdays.length === 0) return { error: "Pick the days of the week you'll come." };
-  if (!times) return { error: "Enter when you arrive and a later time you leave." };
+  if (!times) return { error: TIMES_ERROR };
   if (team && !SUBTEAMS.includes(team) && !EXTRA_TEAMS.includes(team)) return { error: "Pick the team you're helping." };
   const note = optStr(fd, "note")?.slice(0, 200);
   await run(
-    `INSERT INTO mentor_periods (user_id, start_date, end_date, weekdays, start_time, end_time, team, note, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO mentor_periods (user_id, start_date, end_date, weekdays, start_time, end_time, until_close, team, note, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     me.id,
     start,
     end,
     weekdays.join(","),
     times.start,
     times.end,
+    times.untilClose,
     team,
     note,
     new Date().toISOString(),
@@ -124,7 +178,7 @@ export async function addMentorPeriod(_: FormState, fd: FormData): Promise<FormS
     me,
     "is coming from",
     start,
-    `Until ${fmtDate(end)}: ${periodDaysLabel(weekdays.join(","))} ${times.start}–${times.end}, helping ${team ?? "all subteams"}${note ? ` · ${note}` : ""}.`,
+    `Until ${fmtDate(end)}: ${periodDaysLabel(weekdays.join(","))} ${visitTimes(times)}, helping ${team ?? "all subteams"}${note ? ` · ${note}` : ""}.`,
   );
   revalidatePath("/", "layout");
   return { message: "Added. Everyone can see it on the Mentors page and in the Calendar." };
@@ -132,16 +186,21 @@ export async function addMentorPeriod(_: FormState, fd: FormData): Promise<FormS
 
 export async function removeMentorPeriod(fd: FormData) {
   const me = await requireMentor();
-  const p = await one<{ start_date: string; end_date: string; start_time: string; end_time: string }>(
-    "SELECT start_date, end_date, start_time, end_time FROM mentor_periods WHERE id = ? AND user_id = ?",
-    Number(fd.get("id")),
+  const id = Number(fd.get("id"));
+  const p = await one<{ start_date: string; end_date: string; start_time: string; end_time: string; until_close: number }>(
+    "SELECT start_date, end_date, start_time, end_time, until_close FROM mentor_periods WHERE id = ? AND user_id = ?",
+    id,
     me.id,
   );
   if (!p) return;
-  await run("DELETE FROM mentor_periods WHERE id = ? AND user_id = ?", Number(fd.get("id")), me.id);
+  const started = await startedToday(me.id, (e) => e.periodId === id);
+  await tx(async () => {
+    const removed = await run("DELETE FROM mentor_periods WHERE id = ? AND user_id = ?", id, me.id);
+    if (started && removed.changes > 0) await keepToday(me.id, started);
+  });
   if (p.end_date >= today()) {
     const from = p.start_date > today() ? p.start_date : today();
-    await notifyMentorScheduleChange(me, "cancelled the visits from", from, `Was coming until ${fmtDate(p.end_date)}, ${p.start_time}–${p.end_time}.`);
+    await notifyMentorScheduleChange(me, "cancelled the visits from", from, `Was coming until ${fmtDate(p.end_date)}, ${rowTimes(p)}.`);
   }
   revalidatePath("/", "layout");
 }
@@ -151,8 +210,8 @@ export async function skipMentorPeriodDay(fd: FormData) {
   const me = await requireMentor();
   const periodId = Number(fd.get("period_id"));
   const date = str(fd, "date");
-  const p = await one<{ start_date: string; end_date: string; weekdays: string; start_time: string; end_time: string }>(
-    "SELECT start_date, end_date, weekdays, start_time, end_time FROM mentor_periods WHERE id = ? AND user_id = ?",
+  const p = await one<{ start_date: string; end_date: string; weekdays: string; start_time: string; end_time: string; until_close: number }>(
+    "SELECT start_date, end_date, weekdays, start_time, end_time, until_close FROM mentor_periods WHERE id = ? AND user_id = ?",
     periodId,
     me.id,
   );
@@ -163,28 +222,64 @@ export async function skipMentorPeriodDay(fd: FormData) {
     await run("INSERT INTO mentor_changes (user_id, date, kind, period_id) VALUES (?, ?, 'skip', ?)", me.id, date, periodId);
     return true;
   });
-  if (added) await notifyMentorScheduleChange(me, "can't come", date, `Was coming ${p.start_time}–${p.end_time}.`);
+  if (added) await notifyMentorScheduleChange(me, "can't come", date, `Was coming ${rowTimes(p)}.`);
   revalidatePath("/", "layout");
 }
 
+/** Other times for one date of a weekly time or visit period ("I'll stay until close this Sunday"): that date's usual visit is replaced by one of its own. */
+export async function changeMentorVisitDay(date: string, slotId: number | null, periodId: number | null, _: FormState, fd: FormData): Promise<FormState> {
+  const me = await requireMentor();
+  if (!DATE_RE.test(date) || date < today()) return { error: "That visit is over." };
+  const times = readTimes(fd);
+  if (!times) return { error: TIMES_ERROR };
+  const [{ entries }] = await mentorPlan(date, 1);
+  const usual = entries.find((e) => e.mentorId === me.id && !e.skipped && e.kind !== "extra" && e.slotId === slotId && e.periodId === periodId);
+  if (!usual) return { error: "That visit isn't on anymore." };
+  const now = new Date().toISOString();
+  await tx(async () => {
+    await run("INSERT INTO mentor_changes (user_id, date, kind, slot_id, period_id, created_at) VALUES (?, ?, 'skip', ?, ?, ?)", me.id, date, slotId, periodId, now);
+    await run(
+      "INSERT INTO mentor_changes (user_id, date, kind, start_time, end_time, until_close, note, created_at) VALUES (?, ?, 'extra', ?, ?, ?, ?, ?)",
+      me.id,
+      date,
+      times.start,
+      times.end,
+      times.untilClose,
+      optStr(fd, "note")?.slice(0, 200),
+      now,
+    );
+  });
+  await notifyMentorScheduleChange(me, "changed their times for", date, `Now ${visitTimes(times)}, instead of ${visitTimes(usual)}.`);
+  revalidatePath("/", "layout");
+  return { message: "Saved for this day." };
+}
+
+/** A visit on one date, or with "every week" ticked, a weekly time on that date's weekday. */
 export async function addMentorVisit(_: FormState, fd: FormData): Promise<FormState> {
   const me = await requireMentor();
   const date = str(fd, "date");
   const times = readTimes(fd);
   if (!DATE_RE.test(date) || date < today()) return { error: "Pick today or a later date." };
-  if (!times) return { error: "Enter when you arrive and a later time you leave." };
+  if (!times) return { error: TIMES_ERROR };
   const note = optStr(fd, "note")?.slice(0, 200);
+  if (bool(fd, "every_week")) {
+    await addSlot(me.id, weekdayOf(date), times, note);
+    revalidatePath("/", "layout");
+    return { message: `Added to your weekly times: every ${WEEKDAY_NAMES[weekdayOf(date)]}, ${visitTimes(times)}.` };
+  }
   await run(
-    "INSERT INTO mentor_changes (user_id, date, kind, start_time, end_time, note) VALUES (?, ?, 'extra', ?, ?, ?)",
+    "INSERT INTO mentor_changes (user_id, date, kind, start_time, end_time, until_close, note, created_at) VALUES (?, ?, 'extra', ?, ?, ?, ?, ?)",
     me.id,
     date,
     times.start,
     times.end,
+    times.untilClose,
     note,
+    new Date().toISOString(),
   );
-  await notifyMentorScheduleChange(me, "is coming", date, `${times.start}–${times.end}${note ? ` · ${note}` : ""}.`);
+  await notifyMentorScheduleChange(me, "is coming", date, `${visitTimes(times)}${note ? ` · ${note}` : ""}.`);
   revalidatePath("/", "layout");
-  return { message: "Added. Everyone can see it on the Mentors page." };
+  return { message: "Added. Everyone can see it on the Mentors page and in the Calendar." };
 }
 
 export async function updateMentorVisit(changeId: number, _: FormState, fd: FormData): Promise<FormState> {
@@ -192,19 +287,24 @@ export async function updateMentorVisit(changeId: number, _: FormState, fd: Form
   const date = str(fd, "date");
   const times = readTimes(fd);
   if (!DATE_RE.test(date) || date < today()) return { error: "Pick today or a later date." };
-  if (!times) return { error: "Enter when you arrive and a later time you leave." };
-  const before = await one<{ date: string; start_time: string; end_time: string }>(
-    "SELECT date, start_time, end_time FROM mentor_changes WHERE id = ? AND user_id = ? AND kind = 'extra'",
+  if (!times) return { error: TIMES_ERROR };
+  const before = await one<{ date: string; start_time: string; end_time: string; until_close: number }>(
+    "SELECT date, start_time, end_time, until_close FROM mentor_changes WHERE id = ? AND user_id = ? AND kind = 'extra'",
     changeId,
     me.id,
   );
   if (!before) return { error: "Visit not found." };
+  if (before.date < today()) return { error: "That visit is over." };
   await run(
-    "UPDATE mentor_changes SET date = ?, start_time = ?, end_time = ?, note = ? WHERE id = ? AND user_id = ? AND kind = 'extra'",
+    `UPDATE mentor_changes SET date = ?, start_time = ?, end_time = ?, until_close = ?, note = ?, created_at = ?
+      WHERE id = ? AND user_id = ? AND kind = 'extra'`,
     date,
     times.start,
     times.end,
+    times.untilClose,
     optStr(fd, "note")?.slice(0, 200),
+    // Saved after a planned absence, the visit is on again (mentors.ts).
+    new Date().toISOString(),
     changeId,
     me.id,
   );
@@ -213,7 +313,7 @@ export async function updateMentorVisit(changeId: number, _: FormState, fd: Form
       me,
       "moved a visit to",
       date,
-      `Now ${times.start}–${times.end}, instead of ${fmtDate(before.date)} ${before.start_time}–${before.end_time}.`,
+      `Now ${visitTimes(times)}, instead of ${fmtDate(before.date)} ${rowTimes(before)}.`,
     );
   }
   revalidatePath("/", "layout");
@@ -258,9 +358,11 @@ export async function deleteMyVisit(visitId: number) {
 /** Undoes a "can't come" or removes a one-off visit. */
 export async function removeMentorChange(fd: FormData) {
   const me = await requireMentor();
-  const change = await one<{ date: string; kind: "skip" | "extra"; start_time: string | null; end_time: string | null; slot_start: string | null; slot_end: string | null }>(
-    `SELECT c.date, c.kind, c.start_time, c.end_time,
-            COALESCE(s.start_time, p.start_time) AS slot_start, COALESCE(s.end_time, p.end_time) AS slot_end
+  // The visit's own times, or those of the weekly time or period a "can't come" was for.
+  const change = await one<{ date: string; kind: "skip" | "extra"; start_time: string | null; end_time: string | null; until_close: number }>(
+    `SELECT c.date, c.kind, COALESCE(c.start_time, s.start_time, p.start_time) AS start_time,
+            COALESCE(c.end_time, s.end_time, p.end_time) AS end_time,
+            CASE WHEN c.kind = 'extra' THEN c.until_close ELSE COALESCE(s.until_close, p.until_close, 0) END AS until_close
        FROM mentor_changes c LEFT JOIN mentor_slots s ON s.id = c.slot_id LEFT JOIN mentor_periods p ON p.id = c.period_id
       WHERE c.id = ? AND c.user_id = ?`,
     Number(fd.get("id")),
@@ -270,9 +372,9 @@ export async function removeMentorChange(fd: FormData) {
   await run("DELETE FROM mentor_changes WHERE id = ? AND user_id = ?", Number(fd.get("id")), me.id);
   if (change.date >= today()) {
     if (change.kind === "skip") {
-      await notifyMentorScheduleChange(me, "is coming after all", change.date, `${change.slot_start}–${change.slot_end}, as usual.`);
+      await notifyMentorScheduleChange(me, "is coming after all", change.date, `${rowTimes(change)}, as usual.`);
     } else {
-      await notifyMentorScheduleChange(me, "isn't coming after all", change.date, `Cancelled the ${change.start_time}–${change.end_time} visit.`);
+      await notifyMentorScheduleChange(me, "isn't coming after all", change.date, `Cancelled the ${rowTimes(change)} visit.`);
     }
   }
   revalidatePath("/", "layout");

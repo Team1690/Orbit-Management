@@ -15,6 +15,7 @@ export async function saveStandingLate(_: FormState, fd: FormData): Promise<Form
   const user = await requireUser();
   const me = await getMember(user.id);
   if (!me) return { error: "Sign in again." };
+  if (me.role === "mentor") return { error: "Mentors set when they arrive on each visit instead." };
   const slot = await one<ScheduleRule>("SELECT * FROM schedule WHERE id = ? AND active = 1", Number(fd.get("schedule_id")));
   if (!slot || !inAudience(parseAudience(slot.audience), audienceMember(me))) return { error: "Pick a weekly meeting you're expected at." };
   const arrive = str(fd, "arrive_time");
@@ -37,9 +38,7 @@ export async function saveStandingLate(_: FormState, fd: FormData): Promise<Form
   ))!;
   const answered = await applyStandingLate(s, true);
   const weekday = WEEKDAY_NAMES[slot.weekday];
-  if (me.role !== "mentor") {
-    await notifySubteamLeadsOfStandingLate({ ...slot, weekday }, me, { arrive_time: arrive, reason, next_date: answered[0]?.date ?? null });
-  }
+  await notifySubteamLeadsOfStandingLate({ ...slot, weekday }, me, { arrive_time: arrive, reason, next_date: answered[0]?.date ?? null });
   revalidatePath("/", "layout");
   return {
     message: `Saved: you come at ${arrive} every ${weekday}. ${

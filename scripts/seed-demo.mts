@@ -275,12 +275,20 @@ await db.transaction(async (q) => {
   );
 
   // --- Mentor schedules and visits -----------------------------------------------------------
-  const insertSlot = insert(q, "INSERT INTO mentor_slots (user_id, weekday, start_time, end_time, note) VALUES ($1, $2, $3, $4, $5)");
+  // Their weekly times go back five weeks, so their profiles have a history of planned visits.
+  const slotsFrom = addDays(today, -35);
+  await q.query("UPDATE settings SET value = $1 WHERE key = 'mentors_expected_from'", [slotsFrom]);
+  const slotSql = insert(
+    q,
+    "INSERT INTO mentor_slots (user_id, weekday, start_time, end_time, until_close, note, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+  );
+  const insertSlot = (user: number, weekday: number, start: string, end: string | null, note: string | null) =>
+    slotSql(user, weekday, start, end ?? "23:59", end ? 0 : 1, note, iso(zonedToUtc(slotsFrom, "00:00", TZ)));
   const [ronit, yossi, michal] = mentorIds;
   const ronitTue = await insertSlot(ronit, 2, "17:00", "19:30", "Autonomous and vision code");
   await insertSlot(ronit, 0, "17:30", "19:30", null);
   const yossiSun = await insertSlot(yossi, 0, "16:00", "20:00", "Machining and drivetrain");
-  await insertSlot(yossi, 4, "16:00", "20:00", "Machining and drivetrain");
+  await insertSlot(yossi, 4, "16:00", null, "Machining and drivetrain"); // until close
   await insertSlot(michal, 2, "18:00", "20:00", "CAD reviews");
   const insertChange = insert(
     q,

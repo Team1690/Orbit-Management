@@ -2,7 +2,7 @@ import { nameList } from "./alerts";
 import { computeAttendance } from "./attendance";
 import { all, run } from "./db";
 import { fmtTime, relativeDay } from "./format";
-import { meetingWindow, openRsvpMeetings, rsvpDeadline, type Meeting } from "./meetings";
+import { isWeekly, meetingWindow, openRsvpMeetings, rsvpDeadline, type Meeting } from "./meetings";
 import { pushToCaptains, pushToUsers, type PushPayload } from "./push";
 import { getSettings, tz } from "./settings";
 import { addDays, localParts } from "./timeutil";
@@ -14,6 +14,8 @@ import { addDays, localParts } from "./timeutil";
 //                        answered get a reminder (not at night), until answers close
 //   rsvp_close_hours     answers close; captains get the list of who didn't answer
 // Plus each meeting's own reminder (meetings.reminder_hours, set by a captain) for everyone expected.
+// Mentors get these for one-off meetings, like students. At weekly meetings their planned visit is their
+// answer, and they get the visit's own reminder (mentor-notices.ts) instead.
 // Each step is claimed in its meetings.*_at column (the reminder's holds the last one sent). Called every minute.
 
 const HOUR = 3_600_000;
@@ -28,10 +30,10 @@ async function claim(step: Step, m: Meeting, now: Date) {
   return (await run(`UPDATE meetings SET ${step} = ? WHERE id = ? AND ${step} IS NULL`, now.toISOString(), m.id)).changes > 0;
 }
 
-/** Students expected at the meeting who haven't answered. */
+/** Everyone who should answer and hasn't: students, and at one-off meetings mentors too. */
 async function notAnswered(m: Meeting) {
   const rows = (await computeAttendance([m])).get(m.id) ?? new Map();
-  return [...rows].filter(([, e]) => !e.rsvp).map(([id]) => id as number);
+  return [...rows].filter(([, e]) => !e.rsvp && !(e.mentor && isWeekly(m))).map(([id]) => id as number);
 }
 
 async function send(step: string, m: Meeting, to: number[] | "captains", payload: PushPayload) {
@@ -100,8 +102,8 @@ export async function sendRsvpNotifications(now = new Date()) {
 }
 
 /**
- * Each meeting's own reminder, `reminder_hours` before the start, to everyone expected (mentors included)
- * except those who can't come, and to lead mentors (they follow every meeting, even with captain alerts off).
+ * Each meeting's own reminder, `reminder_hours` before the start, to everyone expected except those who
+ * can't come. Mentors get it for one-off meetings; for weekly ones their visit has its own reminder.
  */
 export async function sendMeetingReminders(now = new Date()) {
   const today = localParts(now, (await getSettings()).timezone).date;
@@ -111,14 +113,13 @@ export async function sendMeetingReminders(now = new Date()) {
     today,
     addDays(today, 8),
   );
-  const leadMentors = (await all<{ id: number }>("SELECT id FROM users WHERE active = 1 AND role = 'mentor' AND lead_mentor = 1")).map((u) => u.id);
   for (const m of due) {
     const { start, end } = meetingWindow(m);
     const left = start.getTime() - now.getTime();
     if (left <= 0 || left > m.reminder_hours! * HOUR) continue;
     if (!(await claim("reminder_sent_at", m, now))) continue;
     const rows = (await computeAttendance([m])).get(m.id) ?? new Map();
-    const to = [...new Set([...[...rows].filter(([, e]) => e.rsvp?.response !== "no").map(([id]) => id as number), ...leadMentors])];
+    const to = [...rows].filter(([, e]) => e.rsvp?.response !== "no" && !(e.mentor && isWeekly(m))).map(([id]) => id as number);
     await send("meeting reminder", m, to, {
       title: `Reminder: ${m.title}`,
       body: `${relativeDay(m.date)} ${fmtTime(start)}–${fmtTime(end)}. See you there!`,

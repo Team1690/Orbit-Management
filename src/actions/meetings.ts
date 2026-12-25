@@ -146,6 +146,8 @@ export async function updateMeeting(id: number, _: FormState, fd: FormData): Pro
     `UPDATE meetings SET title = ?, date = ?, start_time = ?, end_time = ?, mandatory = ?, rsvp = ?, open_to_all = ?, no_checkin = ?, rides = ?, notes = ?, audience = ?,
        -- A moved meeting checks again who has no ride.
        rides_alert_at = CASE WHEN date <> ? OR end_time <> ? THEN NULL ELSE rides_alert_at END,
+       -- …and whether a mentor stays until it closes.
+       closing_alert_at = CASE WHEN date <> ? OR start_time <> ? OR end_time <> ? THEN NULL ELSE closing_alert_at END,
        -- A new reminder time or a moved meeting gets its reminder again.
        reminder_sent_at = CASE WHEN reminder_hours IS DISTINCT FROM ?::int OR date <> ? OR start_time <> ? THEN NULL ELSE reminder_sent_at END,
        reminder_hours = ?
@@ -162,6 +164,9 @@ export async function updateMeeting(id: number, _: FormState, fd: FormData): Pro
     m.notes,
     m.audience,
     m.date,
+    m.end,
+    m.date,
+    m.start,
     m.end,
     m.reminderHours,
     m.date,
@@ -225,6 +230,8 @@ export async function setMemberRsvp(fd: FormData) {
   const userId = Number(fd.get("user_id"));
   const [response, minutes] = str(fd, "answer").split(":");
   if (!Number.isSafeInteger(meetingId) || !Number.isSafeInteger(userId)) return;
+  // Mentors have no answer at weekly meetings: their planned visit counts (mentors.ts).
+  if (await one("SELECT 1 FROM meetings m, users u WHERE m.id = ? AND u.id = ? AND m.schedule_id IS NOT NULL AND u.role = 'mentor'", meetingId, userId)) return;
   if (response === "none") {
     await run("DELETE FROM rsvps WHERE meeting_id = ? AND user_id = ?", meetingId, userId);
   } else {

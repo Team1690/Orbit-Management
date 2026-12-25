@@ -1,7 +1,7 @@
 import { all, run } from "./db";
 import { fmtTime } from "./format";
 import { meetingWindow, meetingsOn } from "./meetings";
-import { mentorPlan, type PlanEntry } from "./mentors";
+import { mentorPlan, plannedVisits, type PlannedVisit } from "./mentors";
 import { pushToCaptains, pushToUsers } from "./push";
 import { getSettings } from "./settings";
 import { localParts, zonedToUtc } from "./timeutil";
@@ -16,10 +16,13 @@ import { localParts, zonedToUtc } from "./timeutil";
 //                the same people get that final list.
 // Someone who asked to be excused is marked "(asked to leave)" in the reminders; if nobody OKs it by
 // then, they're excused as of the time they asked instead of being marked missed.
-// Mentors check themselves out, so they also get their own "still checked in?" with every reminder until
-// they do, and a note when they're marked missed; their announced visit's end counts as a reference end too.
-// In the lists captains get, mentors come last under "Mentors".
-// visits.checkout_reminders counts the reminders already sent for a visit. Called every minute.
+// Mentors check themselves out, by the visit they planned (mentors.ts): when they said they'd leave they get
+// "time to check out?", then again every `checkout_remind_every_hours` until they do. Without a planned visit
+// that starts an hour (or whatever is set) after the reference end, like everyone's. They're marked missed at the
+// same time as everyone, credited until they said they'd leave, and told so. In the lists captains get, mentors
+// come last under "Mentors".
+// visits.checkout_reminders counts the captains' reminders already sent for a visit, visits.mentor_reminders the
+// mentor's own. Called every minute.
 
 const HOUR = 3_600_000;
 
@@ -28,41 +31,59 @@ type OpenVisit = {
   user_id: number;
   check_in: string;
   checkout_reminders: number;
+  mentor_reminders: number;
   excuse_requested_at: string | null;
   name: string;
   role: string;
   subteam: string | null;
 };
 
-/**
- * The end of the last meeting on the visit's day that ends after the check-in, or else the check-in itself.
- * For a mentor, the end of a visit they announced for that day counts too, so a mentor who forgets to
- * check out on a day without a meeting is still credited until they said they'd leave.
- */
+type Reference = {
+  /**
+   * The end of the last meeting on the visit's day that ends after the check-in, or else the check-in itself.
+   * For a mentor, the end of a visit they planned for that day counts too.
+   */
+  day: number;
+  /** For a mentor with a planned visit: when they said they'd leave. */
+  planned: number | null;
+};
+
 async function referenceEnds(visits: OpenVisit[], timezone: string) {
   const endsByDay = new Map<string, number[]>();
-  const plans = new Map<string, PlanEntry[]>();
-  const out = new Map<number, number>();
+  const plans = new Map<string, PlannedVisit[]>();
+  const out = new Map<number, Reference>();
   for (const v of visits) {
     const checkIn = Date.parse(v.check_in);
     const day = localParts(new Date(checkIn), timezone).date;
     if (!endsByDay.has(day)) endsByDay.set(day, (await meetingsOn(day)).map((m) => meetingWindow(m).end.getTime()));
-    let ends = endsByDay.get(day)!;
+    const after = endsByDay.get(day)!.filter((end) => end > checkIn);
+    let planned: number[] = [];
     if (v.role === "mentor") {
-      if (!plans.has(day)) plans.set(day, (await mentorPlan(day, 1))[0].entries);
-      const announced = plans.get(day)!.filter((e) => e.mentorId === v.user_id && !e.skipped);
-      ends = [...ends, ...announced.map((e) => zonedToUtc(day, e.end, timezone).getTime())];
+      if (!plans.has(day)) plans.set(day, plannedVisits((await mentorPlan(day, 1))[0].entries));
+      planned = plans
+        .get(day)!
+        .filter((p) => p.mentorId === v.user_id)
+        .map((p) => zonedToUtc(day, p.end, timezone).getTime())
+        .filter((end) => end > checkIn);
     }
-    const after = ends.filter((end) => end > checkIn);
-    out.set(v.id, after.length ? Math.max(...after) : checkIn);
+    const ends = [...after, ...planned];
+    out.set(v.id, { day: ends.length ? Math.max(...ends) : checkIn, planned: planned.length ? Math.max(...planned) : null });
   }
   return out;
 }
 
-/** Mentors check themselves out, so they hear about it themselves: with each reminder while still checked in, and when it's done for them. */
-async function tellMentor(v: OpenVisit, ref: number, closed: boolean) {
+/**
+ * Mentors check themselves out, so they hear about it themselves: when they said they'd leave, with each
+ * reminder while still checked in, and when it's done for them.
+ */
+async function tellMentor(v: OpenVisit, ref: number, step: "leaving" | "reminder" | "closed") {
   const checkedIn = fmtTime(v.check_in);
-  const payload = !closed
+  const payload = step === "leaving"
+    ? {
+        title: "Time to check out?",
+        body: `You planned to leave at ${fmtTime(new Date(ref))}. Check out on your home screen when you go.`,
+      }
+    : step === "reminder"
     ? {
         title: "Still checked in?",
         body: `You checked in at ${checkedIn}. Check out on your home screen when you leave.`,
@@ -109,7 +130,7 @@ async function notify(people: OpenVisit[], title: (n: number) => string, body: (
 export async function sendCheckoutFollowUps(now = new Date()) {
   const { checkout_remind_every_hours: every, missed_checkout_hours: missedAfter, timezone } = await getSettings();
   const open = await all<OpenVisit>(
-    `SELECT v.id, v.user_id, v.check_in, v.checkout_reminders, v.excuse_requested_at, u.name, u.role, u.subteam
+    `SELECT v.id, v.user_id, v.check_in, v.checkout_reminders, v.mentor_reminders, v.excuse_requested_at, u.name, u.role, u.subteam
        FROM visits v JOIN users u ON u.id = v.user_id WHERE v.check_out IS NULL`,
   );
   if (open.length === 0) return;
@@ -118,26 +139,33 @@ export async function sendCheckoutFollowUps(now = new Date()) {
   const missed: OpenVisit[] = [];
   const remind: OpenVisit[] = [];
   for (const v of open) {
-    const ref = refs.get(v.id)!;
-    const elapsed = now.getTime() - ref;
+    const { day, planned } = refs.get(v.id)!;
+    const elapsed = now.getTime() - day;
+    if (v.role === "mentor" && every > 0 && elapsed < missedAfter * HOUR) {
+      // From when they said they'd leave, or without a planned visit, from the first reminder everyone gets.
+      const own = planned === null ? elapsed - every * HOUR : now.getTime() - planned;
+      const due = own >= 0 ? Math.floor(own / (every * HOUR)) + 1 : 0;
+      if (due > v.mentor_reminders) {
+        const claimed = await run("UPDATE visits SET mentor_reminders = ? WHERE id = ? AND mentor_reminders < ? AND check_out IS NULL", due, v.id, due);
+        if (claimed.changes > 0) await tellMentor(v, planned ?? day, planned !== null && v.mentor_reminders === 0 ? "leaving" : "reminder");
+      }
+    }
     if (elapsed <= 0) continue;
     if (elapsed >= missedAfter * HOUR && v.excuse_requested_at) {
       // They asked to be excused but nobody OK'd it: excused as of the time they asked.
       await run("UPDATE visits SET check_out = ?, out_method = 'excused' WHERE id = ? AND check_out IS NULL", v.excuse_requested_at, v.id);
     } else if (elapsed >= missedAfter * HOUR) {
-      // Left without being checked out: credited until the meeting ended, and marked so.
-      const closed = await run("UPDATE visits SET check_out = ?, out_method = 'missed' WHERE id = ? AND check_out IS NULL", new Date(ref).toISOString(), v.id);
+      // Left without being checked out: credited until the meeting ended (a mentor, until they said they'd leave), and marked so.
+      const until = planned ?? day;
+      const closed = await run("UPDATE visits SET check_out = ?, out_method = 'missed' WHERE id = ? AND check_out IS NULL", new Date(until).toISOString(), v.id);
       if (closed.changes > 0) {
         missed.push(v);
-        if (v.role === "mentor") await tellMentor(v, ref, true);
+        if (v.role === "mentor") await tellMentor(v, until, "closed");
       }
     } else if (every > 0 && elapsed >= every * HOUR) {
       const due = Math.floor(elapsed / (every * HOUR));
       const claimed = await run("UPDATE visits SET checkout_reminders = ? WHERE id = ? AND checkout_reminders < ? AND check_out IS NULL", due, v.id, due);
-      if (claimed.changes > 0) {
-        remind.push(v);
-        if (v.role === "mentor") await tellMentor(v, ref, false);
-      }
+      if (claimed.changes > 0) remind.push(v);
     }
   }
 
@@ -154,7 +182,7 @@ export async function sendCheckoutFollowUps(now = new Date()) {
     await notify(
       missed,
       (n) => `${n} left without being checked out`,
-      (names) => `${names}. Marked "left without checking out" and credited until the meeting ended.`,
+      (names) => `${names}. Marked "left without checking out" and credited until the meeting ended, or the visit a mentor planned.`,
       "missed_checkout",
       now,
     );

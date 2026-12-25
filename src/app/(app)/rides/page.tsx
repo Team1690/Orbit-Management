@@ -8,8 +8,9 @@ import { audienceMember, inAudience, parseAudience } from "@/lib/audience";
 import { isStaff, requireUser } from "@/lib/auth";
 import { all } from "@/lib/db";
 import { fmtDate, relativeDay } from "@/lib/format";
-import { type Meeting } from "@/lib/meetings";
+import { isWeekly, type Meeting } from "@/lib/meetings";
 import { getMember } from "@/lib/members";
+import { visitsOfMentor } from "@/lib/mentors";
 import {
   BUS_ROUTES,
   RIDE_AREAS,
@@ -217,9 +218,17 @@ export default async function RidesPage({ searchParams }: PageProps<"/rides">) {
   const staff = isStaff(user);
   const lead = user.role === "member" && !!me?.subteam_lead;
   const volunteered = await volunteeredMeetingIds(user.id);
-  // Captains and lead mentors see every rides meeting; everyone else (mentors too) the ones they're invited to or open ones.
-  const meetings = (await rideMeetings()).filter(
-    (x) => staff || !!x.open_to_all || volunteered.has(x.id) || (!!me && inAudience(parseAudience(x.audience), audienceMember(me))),
+  const signedUp = new Set((await all<{ meeting_id: number }>("SELECT meeting_id FROM rides WHERE user_id = ?", user.id)).map((r) => r.meeting_id));
+  const withRides = await rideMeetings();
+  const visits = user.role === "mentor" ? await visitsOfMentor(user.id, withRides) : null;
+  // Captains and lead mentors see every rides meeting; everyone else the ones they're invited to or open ones.
+  // Mentors see the weekly ones they planned a visit during.
+  const meetings = withRides.filter(
+    (x) =>
+      staff ||
+      !!x.open_to_all ||
+      signedUp.has(x.id) ||
+      (visits && isWeekly(x) ? visits.has(x.id) : volunteered.has(x.id) || (!!me && inAudience(parseAudience(x.audience), audienceMember(me)))),
   );
 
   if (meetings.length === 0) {
@@ -242,7 +251,6 @@ export default async function RidesPage({ searchParams }: PageProps<"/rides">) {
   const myCar = mine?.kind === "driver" ? board.cars.find((c) => c.driver.user_id === user.id) : mine?.kind === "passenger" ? board.cars.find((c) => c.driver.user_id === mine.driver_id) : undefined;
   const { bus_1_reminder, bus_70_reminder } = await getSettings();
   const busTimes = { bus_1: bus_1_reminder, bus_70: bus_70_reminder };
-  const signedUp = new Set((await all<{ meeting_id: number }>("SELECT meeting_id FROM rides WHERE user_id = ?", user.id)).map((r) => r.meeting_id));
   const declined = new Set(
     (await all<{ driver_id: number }>("SELECT driver_id FROM ride_offers WHERE meeting_id = ? AND passenger_id = ? AND declined_at IS NOT NULL", m.id, user.id)).map(
       (r) => r.driver_id,
@@ -379,6 +387,7 @@ export default async function RidesPage({ searchParams }: PageProps<"/rides">) {
               <li key={s.id}>
                 <Badge tone="yellow">
                   {s.name}
+                  {s.role === "mentor" ? " (mentor)" : ""}
                   {staff && s.subteam ? ` · ${s.subteam}` : ""}
                 </Badge>
               </li>

@@ -5,12 +5,17 @@ import { applyAbsence, removeAbsence, type Absence } from "@/lib/absences";
 import { requireUser } from "@/lib/auth";
 import { one, run } from "@/lib/db";
 import { DATE_RE, str, type FormState } from "@/lib/forms";
+import { fmtDate } from "@/lib/format";
 import { getMember } from "@/lib/members";
+import { notifyMentorScheduleChange } from "@/lib/mentor-notices";
 import { notifySubteamLeadsOfAbsence } from "@/lib/subteam-alerts";
 import { today } from "@/lib/periods";
 import { addDays } from "@/lib/timeutil";
 
-/** A student's planned absence: every meeting in the range is answered "Can't come" with the reason. */
+/**
+ * A planned absence: every meeting in the range is answered "Can't come" with the reason. A mentor's also
+ * cancels their planned visits in it (mentors.ts), so the people who follow their schedule hear about it.
+ */
 export async function addAbsence(_: FormState, fd: FormData): Promise<FormState> {
   const user = await requireUser();
   const start = str(fd, "start_date");
@@ -34,7 +39,9 @@ export async function addAbsence(_: FormState, fd: FormData): Promise<FormState>
   const meetings = await applyAbsence({ id, user_id: user.id, start_date: start, end_date: end, reason, created_at: createdAt }, true);
   const me = await getMember(user.id);
   if (me && me.role !== "mentor") await notifySubteamLeadsOfAbsence(meetings, me, { start_date: start, end_date: end, reason });
+  if (me?.role === "mentor") await notifyMentorScheduleChange(me, "is away from", start < today() ? today() : start, `Until ${fmtDate(end)}: ${reason}. Visits in those days are off.`);
   revalidatePath("/", "layout");
+  if (me?.role === "mentor") return { message: "Saved. Your visits in those dates are off, and meetings are answered \"Can't come\" for you." };
   const answered = meetings.length;
   return {
     message: answered

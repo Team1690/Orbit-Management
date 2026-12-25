@@ -1,13 +1,16 @@
 import { inAudience, parseAudience } from "./audience";
 import { all } from "./db";
-import { meetingWindow, rsvpsFor, type Meeting, type Rsvp } from "./meetings";
+import { isWeekly, meetingWindow, rsvpsFor, type Meeting, type Rsvp } from "./meetings";
+import { meetingMentors, type PlannedVisit } from "./mentors";
 import { getSettings } from "./settings";
 import { zonedToUtc } from "./timeutil";
 import { type Visit } from "./visits";
 
-// Who is expected: the meeting's audience plus its volunteers (volunteers.ts). Mentors are expected
-// like students (every one of their subteams counts); entries say who is a mentor, so pages and
-// totals that are about students can leave them out.
+// Who is expected: the meeting's audience plus its volunteers (volunteers.ts). At one-off meetings
+// mentors are expected like students (every one of their subteams counts). At weekly meetings a mentor
+// is expected when they planned a visit during it (mentors.ts), whoever the meeting is for: they have no
+// RSVP there, and are due when they said they'd arrive. Entries say who is a mentor, so pages and totals
+// that are about students can leave them out; a mentor's own totals are in mentor-attendance.ts.
 // Attendance is derived, not stored: check-ins decide present/late/absent, an RSVP of
 // "late" or "no" sent before the start counts as advance notice, and a captain's
 // override wins over both. Someone who always arrives late to a weekly slot (standing-lates.ts)
@@ -30,8 +33,10 @@ export type AttendanceEntry = {
   overrideNote: string | null;
   /** Their visit for this meeting was closed as "left without checking out". */
   missedCheckout: boolean;
-  /** A mentor (expected like a student, but left out of the students' numbers). */
+  /** A mentor: left out of the students' numbers. */
   mentor: boolean;
+  /** For mentors: their planned visit during the meeting. At weekly meetings it's what they're expected by. */
+  visit: Pick<PlannedVisit, "start" | "end" | "untilClose"> | null;
   /** Late, but by their standing late arrival to this weekly slot: not counted as a late. */
   plannedLate: boolean;
 };
@@ -56,8 +61,6 @@ export async function computeAttendance(meetings: Meeting[], memberIds?: number[
   const { late_grace_min, timezone, mentors_expected_from } = await getSettings();
   const graceMs = late_grace_min * 60_000;
   const windows = new Map(meetings.map((m) => [m.id, meetingWindow(m)]));
-  const minStart = Math.min(...[...windows.values()].map((w) => w.start.getTime()));
-  const maxEnd = Math.max(...[...windows.values()].map((w) => w.end.getTime()));
   const ids = meetings.map((m) => m.id);
 
   const members = memberIds?.length === 0 ? [] : memberIds
@@ -68,13 +71,29 @@ export async function computeAttendance(meetings: Meeting[], memberIds?: number[
     members.map((u) => [u.id, [...(u.teams ? u.teams.split("|") : []), ...(u.mentor_subteams ? u.mentor_subteams.split("|") : [])]]),
   );
 
+  // Mentors' planned visits during each meeting: "meetingId:userId" → the visit.
+  const planned = new Map<string, PlannedVisit>();
+  if (members.some((u) => u.role === "mentor")) {
+    for (const [id, { coming }] of await meetingMentors(meetings)) for (const v of coming) planned.set(`${id}:${v.mentorId}`, v);
+  }
+  const localTime = (m: Meeting, time: string) => zonedToUtc(m.date, time, timezone).getTime();
+  // A mentor's visit can start before the meeting or end after it.
+  const byId = new Map(meetings.map((m) => [m.id, m]));
+  const visitTimesOf = [...planned].map(([key, v]) => {
+    const m = byId.get(Number(key.split(":")[0]))!;
+    return { from: localTime(m, v.start), to: localTime(m, v.end) };
+  });
+  const minStart = Math.min(...[...windows.values()].map((w) => w.start.getTime()), ...visitTimesOf.map((v) => v.from));
+  const maxEnd = Math.max(...[...windows.values()].map((w) => w.end.getTime()), ...visitTimesOf.map((v) => v.to));
+
   // Standing late arrivals for the weekly slots these meetings came from: "userId:scheduleId" → arrive_time.
   const scheduleIds = [...new Set(meetings.map((m) => m.schedule_id).filter((s): s is number => s !== null))];
   const standing = new Map(
     scheduleIds.length
       ? (
           await all<{ user_id: number; schedule_id: number; arrive_time: string }>(
-            `SELECT user_id, schedule_id, arrive_time FROM standing_lates WHERE schedule_id IN (${inList(scheduleIds.length)})`,
+            `SELECT l.user_id, l.schedule_id, l.arrive_time FROM standing_lates l JOIN users u ON u.id = l.user_id
+              WHERE u.role <> 'mentor' AND l.schedule_id IN (${inList(scheduleIds.length)})`,
             ...scheduleIds,
           )
         ).map((s) => [`${s.user_id}:${s.schedule_id}`, s.arrive_time])
@@ -111,19 +130,29 @@ export async function computeAttendance(meetings: Meeting[], memberIds?: number[
     const row = new Map<number, AttendanceEntry>();
     for (const member of members) {
       if (Date.parse(member.created_at) > end.getTime()) continue;
-      // Mentors weren't expected at meetings before they joined the members' flow.
-      if (member.role === "mentor" && m.date < mentors_expected_from) continue;
+      const mentor = member.role === "mentor";
+      // Mentors weren't expected at meetings before they joined the meeting flow.
+      if (mentor && m.date < mentors_expected_from) continue;
       const key = `${m.id}:${member.id}`;
-      if (!volunteered.has(key) && !inAudience(audience, { id: member.id, subteam: member.subteam, teams: memberTeams.get(member.id)! })) continue;
-      const rsvp = rsvps.get(key) ?? null;
+      const visit = mentor ? (planned.get(key) ?? null) : null;
+      /** Expected by their planned visit: a mentor at a weekly meeting. */
+      const byVisit = mentor && isWeekly(m);
+      if (byVisit ? !visit : !volunteered.has(key) && !inAudience(audience, { id: member.id, subteam: member.subteam, teams: memberTeams.get(member.id)! })) continue;
+      const rsvp = byVisit ? null : (rsvps.get(key) ?? null);
+      // When they're due and when it's too late: the meeting's times, or their visit's.
+      const dueAt = byVisit ? localTime(m, visit!.start) : start.getTime();
+      const overAt = byVisit ? localTime(m, visit!.end) : end.getTime();
+      const from = Math.min(start.getTime(), dueAt);
+      const to = Math.max(end.getTime(), overAt);
 
       let firstIn: number | null = null;
       let missedCheckout = false;
       for (const v of visitsByUser.get(member.id) ?? []) {
         const vin = Date.parse(v.check_in);
         const vout = v.check_out ? Date.parse(v.check_out) : now;
-        if (vin < end.getTime() && vout > start.getTime() && (firstIn === null || vin < firstIn)) firstIn = vin;
-        if (vin < end.getTime() && vout > start.getTime() && v.out_method === "missed") missedCheckout = true;
+        if (vin >= to || vout <= from) continue;
+        if (firstIn === null || vin < firstIn) firstIn = vin;
+        if (v.out_method === "missed") missedCheckout = true;
       }
 
       const override = overrides.get(key);
@@ -133,13 +162,13 @@ export async function computeAttendance(meetings: Meeting[], memberIds?: number[
         status = override.status;
         notice = !!override.notice;
       } else if (firstIn !== null) {
-        status = firstIn <= start.getTime() + graceMs ? "present" : "late";
+        status = firstIn <= dueAt + graceMs ? "present" : "late";
       } else if (m.no_checkin && rsvp && rsvp.response !== "no" && now >= start.getTime()) {
         // A meeting without check-in: answering Coming or Late counts as being there.
         status = "present";
-      } else if (now < start.getTime()) {
+      } else if (now < dueAt) {
         status = "upcoming";
-      } else if (now < end.getTime() && !m.no_checkin) {
+      } else if (now < overAt && !m.no_checkin) {
         status = "missing";
       } else {
         status = m.mandatory ? "absent" : "not_required";
@@ -160,7 +189,8 @@ export async function computeAttendance(meetings: Meeting[], memberIds?: number[
         overridden: !!override,
         missedCheckout,
         overrideNote: override?.note ?? null,
-        mentor: member.role === "mentor",
+        mentor,
+        visit: visit && { start: visit.start, end: visit.end, untilClose: visit.untilClose },
         plannedLate,
       });
     }

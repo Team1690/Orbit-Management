@@ -1,7 +1,8 @@
 import { audienceMember, inAudience, parseAudience } from "./audience";
 import { all, run } from "./db";
 import { firstName, relativeDay } from "./format";
-import { getMeeting, meetingWindow, type Meeting } from "./meetings";
+import { getMeeting, isWeekly, meetingWindow, type Meeting } from "./meetings";
+import { meetingMentors } from "./mentors";
 import { listMembers, type Member } from "./members";
 import { pushToCaptains, pushToUsers } from "./push";
 import { getSettings, tz } from "./settings";
@@ -14,8 +15,9 @@ import { addDays, localParts, zonedToUtc } from "./timeutil";
 //   waiting    area: the waiting list for that area. A driver who signs up for it (or frees a seat) messages
 //              everyone waiting there once (ride_offers), and they can join with one tap or say no thanks.
 //   bus_1, bus_70  a bus route: no seat limit and no leaving time
-// Everyone expected picks one of these, mentors included (they're asked like students). Every minute:
-//   sendRideSignupReminders  students who said they're coming but haven't signed up, every `rides_remind_every_hours`
+// Everyone expected picks one of these, mentors included: at one-off meetings like students, at weekly ones when
+// they planned a visit during it. Every minute:
+//   sendRideSignupReminders  people who are coming but haven't signed up, every `rides_remind_every_hours`
 //   sendRideReminders        passengers and their driver 30 minutes before the car leaves; bus riders still
 //                            checked in at each bus's reminder time (Settings)
 //   sendRideAlerts           `rides_alert_hours` before the meeting ends, captains and subteam leads get who has no ride yet
@@ -112,36 +114,43 @@ export async function canRide(user: { id: number; role: string }, m: Meeting, me
   return !!(await all("SELECT 1 FROM volunteers WHERE meeting_id = ? AND user_id = ?", m.id, user.id)).length;
 }
 
-/** People who should say how they're getting home: invited (a mentor through any of their subteams) or volunteering, and not "can't come". */
+/**
+ * People who should say how they're getting home: invited (a mentor through any of their subteams) or
+ * volunteering, and not "can't come". At a weekly meeting, the mentors who planned a visit during it.
+ */
 export async function expectedRiders(m: Meeting) {
   const audience = parseAudience(m.audience);
   const ids = async (sql: string) => new Set((await all<{ user_id: number }>(sql, m.id)).map((r) => r.user_id));
   const volunteers = await ids("SELECT user_id FROM volunteers WHERE meeting_id = ?");
   const notComing = await ids("SELECT user_id FROM rsvps WHERE meeting_id = ? AND response = 'no'");
-  return (await listMembers()).filter((s) => (volunteers.has(s.id) || inAudience(audience, audienceMember(s))) && !notComing.has(s.id));
+  const visiting = isWeekly(m) ? new Set((await meetingMentors([m])).get(m.id)!.coming.map((v) => v.mentorId)) : null;
+  return (await listMembers()).filter((s) => {
+    if (visiting && s.role === "mentor") return visiting.has(s.id);
+    return (volunteers.has(s.id) || inAudience(audience, audienceMember(s))) && !notComing.has(s.id);
+  });
 }
 
-/** Students checked in at some point on this date. */
+/** People checked in at some point on this date, and whether they're still in. */
 async function cameOn(date: string) {
   const zone = tz();
-  const rows = await all<{ user_id: number }>(
-    "SELECT DISTINCT user_id FROM visits WHERE check_in >= ? AND check_in < ?",
+  const rows = await all<{ user_id: number; here: boolean }>(
+    "SELECT user_id, bool_or(check_out IS NULL) AS here FROM visits WHERE check_in >= ? AND check_in < ? GROUP BY user_id",
     zonedToUtc(date, "00:00", zone).toISOString(),
     zonedToUtc(addDays(date, 1), "00:00", zone).toISOString(),
   );
-  return new Set(rows.map((r) => r.user_id));
+  return new Map(rows.map((r) => [r.user_id, r.here]));
 }
 
 /**
- * Expected students with no ride sign-up yet. Once a meeting with check-in has started, only those who
- * actually came: the rest aren't there to need a ride.
+ * Expected people with no ride sign-up yet. Once a meeting with check-in has started, only those who
+ * actually came: the rest aren't there to need a ride. Mentors who already checked out have gone home.
  */
 export async function unsignedRiders(m: Meeting, now = new Date()) {
   const signed = new Set((await all<{ user_id: number }>("SELECT user_id FROM rides WHERE meeting_id = ?", m.id)).map((r) => r.user_id));
   let list = (await expectedRiders(m)).filter((s) => !signed.has(s.id));
   if (!m.no_checkin && meetingWindow(m).start <= now) {
     const came = await cameOn(m.date);
-    list = list.filter((s) => came.has(s.id));
+    list = list.filter((s) => (s.role === "mentor" ? came.get(s.id) : came.has(s.id)));
   }
   return list;
 }
@@ -191,10 +200,11 @@ const QUIET_END = 7;
  * list): a reminder `rides_remind_every_hours` after they answered, or when the meeting starts if that's
  * sooner, then every that many hours until they sign up or the meeting ends. Each student has their own
  * clock (rsvps.ride_reminded_at holds their last reminder). Once a meeting with check-in has started, only
- * those who came (unsignedRiders).
+ * those who came (unsignedRiders). Mentors get the same: at one-off meetings from their answer, at weekly
+ * ones for their planned visit, counted from when the meeting's answers open (mentor_ride_reminders).
  */
 export async function sendRideSignupReminders(now = new Date()) {
-  const { rides_remind_every_hours: every } = await getSettings();
+  const { rides_remind_every_hours: every, rsvp_open_hours } = await getSettings();
   if (every <= 0) return;
   const hour = Number(localParts(now, tz()).time.slice(0, 2));
   if (hour < QUIET_END || hour >= QUIET_START) return;
@@ -213,11 +223,20 @@ export async function sendRideSignupReminders(now = new Date()) {
         : Math.min(Date.parse(r.responded_at) + every * HOUR, start.getTime());
       return now.getTime() >= at;
     });
-    if (due.length === 0) continue;
-    const unsigned = new Set((await unsignedRiders(m, now)).map((s) => s.id));
-    const to: number[] = [];
+    const askMentors = isWeekly(m) && now.getTime() >= start.getTime() - rsvp_open_hours * HOUR;
+    if (due.length === 0 && !askMentors) continue;
+    const unsigned = await unsignedRiders(m, now);
+    const roleOf = new Map(unsigned.map((s) => [s.id, s.role]));
+    const to = askMentors
+      ? await mentorsToRemind(
+          m,
+          unsigned.filter((s) => s.role === "mentor").map((s) => s.id),
+          every,
+          now,
+        )
+      : [];
     for (const r of due) {
-      if (!unsigned.has(r.user_id)) continue;
+      if (!roleOf.has(r.user_id) || (isWeekly(m) && roleOf.get(r.user_id) === "mentor")) continue;
       const claimed = await run(
         "UPDATE rsvps SET ride_reminded_at = ? WHERE meeting_id = ? AND user_id = ? AND ride_reminded_at IS NOT DISTINCT FROM ?::text",
         now.toISOString(),
@@ -229,8 +248,37 @@ export async function sendRideSignupReminders(now = new Date()) {
     }
     if (to.length === 0) continue;
     await notifyRide(to, m, "How are you getting home?", "You haven't signed up for a ride home yet: pick a car, a bus or the waiting list for your area.");
-    console.info(`[orbit] ride sign-up reminder for meeting ${m.id}: ${to.length} student${to.length === 1 ? "" : "s"}`);
+    console.info(`[orbit] ride sign-up reminder for meeting ${m.id}: ${to.length} ${to.length === 1 ? "person" : "people"}`);
   }
+}
+
+/** Which of these mentors (visiting a weekly meeting, not signed up) are due a reminder now; claims each one. */
+async function mentorsToRemind(m: Meeting, mentorIds: number[], every: number, now: Date) {
+  const rows = new Map(
+    (await all<{ user_id: number; since: string; reminded_at: string | null }>("SELECT user_id, since, reminded_at FROM mentor_ride_reminders WHERE meeting_id = ?", m.id)).map(
+      (r) => [r.user_id, r],
+    ),
+  );
+  const { start } = meetingWindow(m);
+  const to: number[] = [];
+  for (const id of mentorIds) {
+    const row = rows.get(id);
+    if (!row) {
+      await run("INSERT INTO mentor_ride_reminders (meeting_id, user_id, since) VALUES (?, ?, ?) ON CONFLICT DO NOTHING", m.id, id, now.toISOString());
+      continue;
+    }
+    const at = row.reminded_at ? Date.parse(row.reminded_at) + every * HOUR : Math.min(Date.parse(row.since) + every * HOUR, start.getTime());
+    if (now.getTime() < at) continue;
+    const claimed = await run(
+      "UPDATE mentor_ride_reminders SET reminded_at = ? WHERE meeting_id = ? AND user_id = ? AND reminded_at IS NOT DISTINCT FROM ?::text",
+      now.toISOString(),
+      m.id,
+      id,
+      row.reminded_at,
+    );
+    if (claimed.changes > 0) to.push(id);
+  }
+  return to;
 }
 
 /** `rides_alert_hours` before each rides meeting ends: captains and subteam leads get who has no ride home yet. */

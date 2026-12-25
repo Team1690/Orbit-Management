@@ -5,12 +5,14 @@ import { addNote, addVisit, deleteNote, deleteVisit, makeInviteLink, updateVisit
 import { captainCheckIn, captainCheckOut } from "@/actions/presence";
 import { ActionForm, ConfirmButton, SubmitButton } from "@/components/client";
 import { AttendanceBadge, Avatar, Badge, Card, Empty, Field, PageHeader, Stat } from "@/components/ui";
-import { computeAttendance, summarize, summaryFor } from "@/lib/attendance";
+import { ScheduledVisits, VisitRecords } from "@/components/mentor-records";
+import { computeAttendance, summaryFor } from "@/lib/attendance";
 import { requireStaff } from "@/lib/auth";
 import { fmtDate, fmtDateTime, fmtDay, fmtDuration, fmtHours, fmtTime, pct } from "@/lib/format";
 import { rsvpDetail } from "@/lib/late-by";
 import { WEEKDAY_NAMES, meetingWindow, meetingsBetween } from "@/lib/meetings";
-import { mentorSlots } from "@/lib/mentors";
+import { mentorRecords, recordTotals, periodTotals } from "@/lib/mentor-attendance";
+import { MEETING_CANCELLED, mentorPeriods, mentorPlan, mentorSlots, periodDaysLabel, rowTimes } from "@/lib/mentors";
 import { MachineBadges, subjectsText } from "@/components/member-fields";
 import { getMember, notesFor, hasRoleBadge, machineTagLabel, roleLabel } from "@/lib/members";
 import { currentPeriod, listSeasons, seasonPeriod, thisWeek, today } from "@/lib/periods";
@@ -23,6 +25,9 @@ import { upcomingAbsences } from "@/lib/absences";
 import { standingLatesOf } from "@/lib/standing-lates";
 
 export const metadata: Metadata = { title: "Member" };
+
+/** How far ahead a mentor's scheduled visits are listed. */
+const SCHEDULED_DAYS = 28;
 
 const METHOD_LABEL: Record<string, string> = {
   auto: "auto check-out",
@@ -57,9 +62,13 @@ export default async function MemberPage({ params }: PageProps<"/members/[id]">)
   const weekHours = await userHours(id, week.from, week.to);
   const allTime = await userHours(id, new Date(0), new Date(Date.now() + 86_400_000));
   const periodMeetings = await meetingsBetween(period.startDate, t, false);
-  const s = summaryFor(await summarize(periodMeetings, [id]), id);
+  const isMentor = m.role === "mentor";
+  // A mentor's attendance is about the visits they planned (mentor-attendance.ts); a student's, the meetings they're expected at.
+  const records = isMentor ? ((await mentorRecords(period.startDate, t, [id])).get(id) ?? []) : [];
+  const s = summaryFor(isMentor ? recordTotals(records, id) : await periodTotals(period.startDate, t, [id]), id);
+  const cantCome = records.filter((r) => r.skipped && r.away !== MEETING_CANCELLED).length;
 
-  const started = periodMeetings.filter((mt) => meetingWindow(mt).start <= new Date());
+  const started = isMentor ? [] : periodMeetings.filter((mt) => meetingWindow(mt).start <= new Date());
   const attendance = await computeAttendance(started, [id]);
   // Only meetings they were expected at (the whole team, one of their teams, or picked by name).
   const history = started
@@ -77,15 +86,20 @@ export default async function MemberPage({ params }: PageProps<"/members/[id]">)
   );
   const absences = await upcomingAbsences(id);
   const standingLates = await standingLatesOf(id);
-  const missedCheckouts = started.filter((mt) => attendance.get(mt.id)?.get(id)?.missedCheckout).length;
+  const missedCheckouts = isMentor
+    ? records.filter((r) => r.entry.missedCheckout).length
+    : started.filter((mt) => attendance.get(mt.id)?.get(id)?.missedCheckout).length;
   const visit = await openVisit(id);
   const visits = await recentVisits(id, 15);
   const notes = await notesFor(id);
   const seasons = await Promise.all(
     (await listSeasons()).map(async (season) => ({ season, hours: await userHours(id, seasonPeriod(season).from, seasonPeriod(season).to) })),
   );
-  const isMentor = m.role === "mentor";
   const weeklyTimes = isMentor ? await mentorSlots(id) : [];
+  const periods = isMentor ? await mentorPeriods(t, id) : [];
+  const scheduled = isMentor
+    ? (await mentorPlan(t, SCHEDULED_DAYS)).flatMap((d) => d.entries.filter((e) => e.mentorId === id).map((e) => ({ ...e, date: d.date })))
+    : [];
 
   return (
     <div>
@@ -132,37 +146,25 @@ export default async function MemberPage({ params }: PageProps<"/members/[id]">)
           value={pct(s.rate)}
           hint={
             <>
-              {s.present + s.late + s.plannedLate} of {s.meetings} meetings · {s.late} late
-              {s.plannedLate > 0 && ` (+${s.plannedLate} late as planned)`} ·{" "}
-              <span className={cameWithoutRsvp.size ? "font-medium text-rose-600" : ""}>{cameWithoutRsvp.size} checked in without answering the RSVP</span>
+              {s.present + s.late + s.plannedLate} of {s.meetings} {isMentor ? "planned visits" : "meetings"} · {s.late} late
+              {s.plannedLate > 0 && ` (+${s.plannedLate} late as planned)`}
+              {!isMentor && (
+                <>
+                  {" "}
+                  · <span className={cameWithoutRsvp.size ? "font-medium text-rose-600" : ""}>{cameWithoutRsvp.size} checked in without answering the RSVP</span>
+                </>
+              )}
               {missedCheckouts > 0 && <span className="font-medium text-rose-600"> · {missedCheckouts} left without checking out</span>}
             </>
           }
           tone={s.rate === null ? "default" : s.rate >= 0.85 ? "good" : s.rate >= 0.7 ? "warn" : "bad"}
         />
         <Stat
-          label="Absences"
+          label={isMentor ? "Missed visits" : "Absences"}
           value={s.absent}
-          hint={`${s.absentNotice} with notice · ${s.noShows} said yes but didn't come`}
+          hint={isMentor ? `Planned but didn't come · said "can't come" to ${cantCome} more` : `${s.absentNotice} with notice · ${s.noShows} said yes but didn't come`}
           tone={s.absent - s.absentNotice > 0 ? "bad" : "default"}
         />
-        {isMentor && (
-          <div className="card card-pad col-span-2 lg:col-span-4">
-            <div className="text-xs font-medium tracking-wide text-slate-500 uppercase">Weekly times</div>
-            {weeklyTimes.length === 0 ? (
-              <p className="mt-1 text-sm text-slate-500">No regular times announced yet.</p>
-            ) : (
-              <ul className="mt-1 space-y-0.5 text-sm">
-                {weeklyTimes.map((w) => (
-                  <li key={w.id}>
-                    <span className="font-medium">{WEEKDAY_NAMES[w.weekday]}</span> {w.start_time}–{w.end_time}
-                    {w.note && <span className="text-slate-500"> · {w.note}</span>}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        )}
       </div>
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
@@ -198,8 +200,42 @@ export default async function MemberPage({ params }: PageProps<"/members/[id]">)
             )}
           </Card>
 
-          <Card title={`Attendance · ${period.label}`} pad={false}>
-            {history.length === 0 ? (
+          {isMentor && (
+            <Card title="Scheduled visits" actions={<span className="text-xs text-slate-500">Next 4 weeks</span>}>
+              <ScheduledVisits visits={scheduled} empty="No visits scheduled." />
+              {(weeklyTimes.length > 0 || periods.length > 0) && (
+                <div className="mt-3 border-t border-slate-100 pt-3 text-sm">
+                  <div className="mb-1 text-xs font-semibold tracking-wide text-slate-500 uppercase">Every week and longer periods</div>
+                  <ul className="space-y-0.5">
+                    {weeklyTimes.map((w) => (
+                      <li key={w.id}>
+                        <span className="font-medium">{WEEKDAY_NAMES[w.weekday]}</span> {rowTimes(w)}
+                        {w.note && <span className="text-slate-500"> · {w.note}</span>}
+                      </li>
+                    ))}
+                    {periods.map((p) => (
+                      <li key={`p-${p.id}`}>
+                        <span className="font-medium">
+                          {fmtDate(p.start_date)} – {fmtDate(p.end_date)}
+                        </span>{" "}
+                        {periodDaysLabel(p.weekdays)} {rowTimes(p)}
+                        <span className="text-slate-500">
+                          {" "}
+                          · Helping {p.team ?? "all subteams"}
+                          {p.note && ` · ${p.note}`}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </Card>
+          )}
+
+          <Card title={`${isMentor ? "Planned visits" : "Attendance"} · ${period.label}`} pad={false}>
+            {isMentor ? (
+              <VisitRecords records={records.filter((r) => r.skipped || r.entry.status !== "upcoming").reverse().slice(0, 30)} link empty="No planned visits in this period yet." />
+            ) : history.length === 0 ? (
               <Empty>No meetings in this period yet.</Empty>
             ) : (
               <ul className="divide-y divide-slate-100">
@@ -227,7 +263,7 @@ export default async function MemberPage({ params }: PageProps<"/members/[id]">)
             )}
           </Card>
 
-          <Card title="Visits" pad={false}>
+          <Card title={isMentor ? "Check-ins" : "Visits"} pad={false}>
             <div id="visits" />
             {visits.length === 0 ? (
               <Empty>No visits yet.</Empty>

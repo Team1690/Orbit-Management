@@ -7,15 +7,17 @@ import { CarIcon, MentorIcon, ScanIcon, UserIcon } from "@/components/icons";
 import { InstallPrompt } from "@/components/install-prompt";
 import { SubteamNextMeeting } from "@/components/subteam-next-meeting";
 import { ReminderPrompt } from "@/components/push-toggle";
+import { ScheduledVisits, VisitRecords } from "@/components/mentor-records";
 import { AttendanceBadge, Avatar, Badge, Banner, Card, Empty, RsvpBadge, Stat } from "@/components/ui";
 import { VisitRow } from "@/components/visit-row";
-import { computeAttendance, summarize, summaryFor } from "@/lib/attendance";
+import { computeAttendance, summaryFor } from "@/lib/attendance";
 import { canCheckOutSelf, requireUser } from "@/lib/auth";
 import { firstName, fmtDate, fmtDay, fmtDuration, fmtHours, fmtTime, pct, relativeDay } from "@/lib/format";
 import { audienceLabel, audienceMember, inAudience, parseAudience } from "@/lib/audience";
-import { meetingWindow, meetingsBetween, openRsvpMeetings, rsvpDeadline, rsvpsFor, type Meeting } from "@/lib/meetings";
+import { isWeekly, meetingWindow, meetingsBetween, openRsvpMeetings, rsvpDeadline, rsvpsFor, type Meeting } from "@/lib/meetings";
 import { getMember } from "@/lib/members";
-import { mentorPlan } from "@/lib/mentors";
+import { mentorRecords, periodTotals } from "@/lib/mentor-attendance";
+import { mentorPlan, visitTimes, visitsOfMentor, withoutClosingMentor } from "@/lib/mentors";
 import { currentPeriod, thisWeek, today } from "@/lib/periods";
 import { vapidPublicKey } from "@/lib/push";
 import { getSettings, tz } from "@/lib/settings";
@@ -46,7 +48,9 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
   const week = thisWeek();
   const periodHours = await userHours(user.id, period.from, period.to);
   const weekHours = await userHours(user.id, week.from, week.to);
-  const summary = summaryFor(await summarize(await meetingsBetween(period.startDate, period.endDate, false), [user.id]), user.id);
+  const t = today();
+  const mentor = user.role === "mentor";
+  const summary = summaryFor(await periodTotals(period.startDate, period.endDate < t ? period.endDate : t, [user.id]), user.id);
 
   const { rsvp_close_hours } = await getSettings();
   const publicKey = await vapidPublicKey();
@@ -55,32 +59,41 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
   /** Meetings this member is expected at (the whole team, one of their teams, picked by name, or volunteered). A mentor's every subteam counts. */
   const forMe = (m: Meeting) => !!me && (volunteered.has(m.id) || inAudience(parseAudience(m.audience), audienceMember(me)));
   const volunteerRequests = me ? await requestsFor(me) : [];
-  const rsvpMeetings = (await openRsvpMeetings()).filter(forMe);
+  // Weekly meetings don't ask mentors: their planned visits say when they come.
+  const rsvpMeetings = (await openRsvpMeetings()).filter((m) => forMe(m) && !(mentor && isWeekly(m)));
   const myRsvps = new Map((await rsvpsFor(rsvpMeetings.map((m) => m.id))).filter((r) => r.user_id === user.id).map((r) => [r.meeting_id, r]));
 
-  const t = today();
+  const soon = await meetingsBetween(t, addDays(t, 13), false);
+  /** A mentor's visits during the coming weekly meetings. */
+  const visitAt = mentor ? await visitsOfMentor(user.id, soon) : new Map();
+  /** Expected there: a mentor at a weekly meeting, if they planned a visit during it. */
+  const expected = (m: Meeting) => (mentor && isWeekly(m) ? visitAt.has(m.id) : forMe(m));
   // Captains and lead mentors see every upcoming meeting; everyone else only the ones they're expected at.
   const seesAll = user.role === "captain" || (user.role === "mentor" && !!me?.lead_mentor);
-  const upcoming = (await meetingsBetween(t, addDays(t, 13), false))
-    .filter((m) => (seesAll || forMe(m) || !!m.open_to_all) && meetingWindow(m).end > new Date())
+  const upcoming = soon
+    .filter((m) => (seesAll || forMe(m) || expected(m) || !!m.open_to_all) && meetingWindow(m).end > new Date())
     .slice(0, seesAll ? 10 : 6);
+  const uncovered = seesAll ? await withoutClosingMentor(upcoming) : new Set<number>();
   const upcomingRsvps = new Map((await rsvpsFor(upcoming.map((m) => m.id))).filter((r) => r.user_id === user.id).map((r) => [r.meeting_id, r]));
 
   /** Open meetings in the next two weeks that this person isn't expected at: welcome, not required. */
-  const openToMe = (await meetingsBetween(t, addDays(t, 13), false)).filter(
+  const openToMe = soon.filter(
     (m) => !!m.open_to_all && !forMe(m) && meetingWindow(m).start > new Date() && !volunteerRequests.some((r) => r.meeting.id === m.id),
   );
 
-  const past = (await meetingsBetween(addDays(t, -30), t, false))
-    .filter((m) => forMe(m) && meetingWindow(m).end <= new Date())
-    .reverse()
-    .slice(0, 6);
+  // Recent attendance: a mentor's planned visits, a student's meetings.
+  const records = mentor ? ((await mentorRecords(addDays(t, -30), t, [user.id])).get(user.id) ?? []).filter((r) => r.over).reverse().slice(0, 6) : [];
+  const past = mentor
+    ? []
+    : (await meetingsBetween(addDays(t, -30), t, false))
+        .filter((m) => forMe(m) && meetingWindow(m).end <= new Date())
+        .reverse()
+        .slice(0, 6);
   const pastAttendance = await computeAttendance(past, [user.id]);
   const visits = await recentVisits(user.id, 5);
 
-  const mentor = user.role === "mentor";
   // Today's meeting with rides home: how this person is getting home (not asked of those who can't come).
-  const rideMeeting = (await rideMeetings()).find((m) => m.date === t && (user.role === "captain" || forMe(m) || !!m.open_to_all));
+  const rideMeeting = (await rideMeetings()).find((m) => m.date === t && (user.role === "captain" || expected(m) || !!m.open_to_all));
   const rideNotComing = rideMeeting ? (await rsvpsFor([rideMeeting.id])).some((r) => r.user_id === user.id && r.response === "no") : true;
   const rides = rideMeeting && !rideNotComing ? await ridesFor(rideMeeting.id) : [];
   const myRide = rideSummary(
@@ -89,7 +102,7 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
   );
   const plan = await mentorPlan(t, 7);
   const mentorsToday = plan[0].entries.filter((e) => !e.skipped && e.mentorId !== user.id);
-  const myVisits = plan.flatMap((d) => d.entries.filter((e) => e.mentorId === user.id).map((e) => ({ date: d.date, ...e })));
+  const myVisits = plan.flatMap((d) => d.entries.filter((e) => e.mentorId === user.id).map((e) => ({ ...e, date: d.date })));
 
   return (
     <div className="mx-auto max-w-2xl space-y-4">
@@ -199,27 +212,20 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
         <Card
           title="My visits this week"
           actions={
-            <Link href="/mentors" className="link text-sm">
+            <Link href="/calendar#plan" className="link text-sm">
               Change
             </Link>
           }
         >
-          {myVisits.length === 0 ? (
-            <Empty>
-              Nothing planned. <Link href="/mentors" className="link">Add your weekly times</Link> so the team knows when you&apos;re coming.
-            </Empty>
-          ) : (
-            <ul className="divide-y divide-slate-100">
-              {myVisits.map((v) => (
-                <li key={`${v.date}-${v.kind}-${v.slotId ?? v.periodId ?? v.changeId}`} className="flex items-center justify-between py-2.5 text-sm">
-                  <span className={v.skipped ? "text-slate-400 line-through" : ""}>
-                    {relativeDay(v.date)} · {v.start}–{v.end}
-                  </span>
-                  {v.skipped ? <Badge tone="red">Can&apos;t come</Badge> : v.kind === "extra" ? <Badge tone="blue">Extra visit</Badge> : v.kind === "period" ? <Badge tone="purple">Helping {v.team ?? "all subteams"}</Badge> : null}
-                </li>
-              ))}
-            </ul>
-          )}
+          <ScheduledVisits
+            visits={myVisits}
+            empty={
+              <>
+                Nothing planned. <Link href="/calendar#plan" className="link">Mark your visits in the Calendar</Link>: the weekly meetings, your reminders and the
+                team go by them.
+              </>
+            }
+          />
         </Card>
       )}
 
@@ -237,14 +243,14 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
         >
           <ul className="space-y-2">
             {mentorsToday.map((e) => (
-              <li key={`${e.kind}-${e.slotId ?? e.periodId ?? e.changeId}`} className="flex items-center gap-3 text-sm">
+              <li key={e.key} className="flex items-center gap-3 text-sm">
                 <Avatar name={e.name} size={30} />
                 <span className="flex-1">
                   <span className="font-medium">{e.name}</span>
                   {e.note && <span className="block text-xs text-slate-500">{e.note}</span>}
                 </span>
                 <span className="text-slate-600 tabular-nums">
-                  {e.start}–{e.end}
+                  {visitTimes(e)}
                 </span>
               </li>
             ))}
@@ -329,7 +335,7 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
         <Stat
           label="Attendance"
           value={pct(summary.rate)}
-          hint={`${summary.meetings} meetings`}
+          hint={`${summary.meetings} ${mentor ? "planned visits" : "meetings"}`}
           tone={summary.rate === null ? "default" : summary.rate >= 0.85 ? "good" : summary.rate >= 0.7 ? "warn" : "bad"}
         />
       </div>
@@ -338,7 +344,7 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
         title="Coming up"
         actions={
           <Link href="/calendar#plan" className="link text-sm">
-            Away or late? Plan it
+            {mentor ? "Plan ahead" : "Away or late? Plan it"}
           </Link>
         }
       >
@@ -356,13 +362,18 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
                       {m.title}
                       {forWho && <Badge tone="blue">For: {forWho}</Badge>}
                       {!!m.open_to_all && <Badge tone="green">Open</Badge>}
+                      {uncovered.has(m.id) && <Badge tone="red">No mentor until close</Badge>}
                     </div>
                     <div className="text-xs text-slate-500">
                       {relativeDay(m.date)} · {fmtTime(start)}–{fmtTime(end)}
                       {!m.mandatory && " · optional"}
                     </div>
                   </div>
-                  {m.rsvp && forMe(m) ? (
+                  {mentor && isWeekly(m) ? (
+                    <Link href={`/calendar?view=day&date=${m.date}`} className="shrink-0 text-xs font-medium text-brand-700 hover:underline">
+                      {visitAt.has(m.id) ? <Badge tone="green">{visitTimes(visitAt.get(m.id)!)}</Badge> : "Mark my visit"}
+                    </Link>
+                  ) : m.rsvp && forMe(m) ? (
                     <RsvpBadge
                       response={upcomingRsvps.get(m.id)?.response}
                       lateByMin={upcomingRsvps.get(m.id)?.late_by_min}
@@ -378,8 +389,10 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
         )}
       </Card>
 
-      <Card title="My recent attendance">
-        {past.length === 0 ? (
+      <Card title="My recent attendance" pad={!mentor}>
+        {mentor ? (
+          <VisitRecords records={records} link={seesAll} empty="No planned visits in the last 30 days." />
+        ) : past.length === 0 ? (
           <Empty>No past meetings yet.</Empty>
         ) : (
           <ul className="divide-y divide-slate-100">
@@ -402,9 +415,9 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
         )}
       </Card>
 
-      <Card title="My recent visits" pad={!mentor}>
+      <Card title={mentor ? "My recent check-ins" : "My recent visits"} pad={!mentor}>
         {visits.length === 0 ? (
-          <Empty>No visits yet. Scan the code at your next meeting.</Empty>
+          <Empty>{mentor ? "No check-ins yet." : "No visits yet. Scan the code at your next meeting."}</Empty>
         ) : mentor ? (
           // Mentors can fix their own times (a forgotten check-out, say).
           <ul className="divide-y divide-slate-100">

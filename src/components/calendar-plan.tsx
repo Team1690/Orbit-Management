@@ -2,20 +2,27 @@ import { addAbsence, deleteAbsence } from "@/actions/absences";
 import { addMentorPeriod, removeMentorPeriod } from "@/actions/mentors";
 import { deleteStandingLate, saveStandingLate } from "@/actions/standing-lates";
 import { ActionForm, ConfirmButton, SubmitButton } from "@/components/client";
-import { TimeInput } from "@/components/time-input";
+import { AddVisitForm, WeeklyTimes } from "@/components/mentor-visits";
+import { LeaveInput, TimeInput } from "@/components/time-input";
 import { Card, Field } from "@/components/ui";
 import { upcomingAbsences } from "@/lib/absences";
 import { audienceMember, inAudience, parseAudience } from "@/lib/audience";
 import { fmtDate } from "@/lib/format";
 import { WEEKDAY_NAMES, listSchedule } from "@/lib/meetings";
 import { EXTRA_TEAMS, SUBTEAMS, type Member } from "@/lib/members";
-import { mentorPeriods, periodDaysLabel } from "@/lib/mentors";
+import {
+  mentorPeriods,
+  mentorSlots,
+  periodDaysLabel,
+  rowTimes,
+} from "@/lib/mentors";
 import { today } from "@/lib/periods";
 import { standingLatesOf } from "@/lib/standing-lates";
 
 // The Calendar's planning panel: one card per kind of plan, each listing yours with a Remove and a
-// form to add one. Planned absences and coming late to a weekly meeting are for everyone; visit
-// periods for mentors.
+// form to add one. Mentors plan their visits here (weekly times, visit periods, single visits), which
+// is how they come to weekly meetings; students, coming late to a weekly meeting every time. Planned
+// absences are for everyone.
 
 const DAY_LETTERS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
@@ -76,11 +83,12 @@ export async function CalendarPlan({ me }: { me: Member }) {
   const t = today();
   const mentor = me.role === "mentor";
   const who = audienceMember(me);
-  const [absences, lates, periods, schedule] = await Promise.all([
+  const [absences, lates, periods, schedule, weekly] = await Promise.all([
     upcomingAbsences(me.id),
     standingLatesOf(me.id),
     mentor ? mentorPeriods(t, me.id) : Promise.resolve([]),
     listSchedule(),
+    mentor ? mentorSlots(me.id) : Promise.resolve([]),
   ]);
   const slots = schedule.filter(
     (s) => s.active && inAudience(parseAudience(s.audience), who),
@@ -89,9 +97,26 @@ export async function CalendarPlan({ me }: { me: Member }) {
   return (
     <section id="plan" className="mt-6 scroll-mt-20" aria-label="Plan ahead">
       <h2 className="mb-3 text-lg font-semibold tracking-tight">Plan ahead</h2>
-      <div
-        className={`grid grid-cols-1 gap-4 ${mentor ? "lg:grid-cols-3" : "lg:grid-cols-2"}`}
-      >
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        {mentor && (
+          <Card title="My weekly times">
+            <p className="mb-3 text-sm text-slate-600">
+              When you come in every week. You&apos;re expected at the weekly
+              meetings your visits fall on, from when you arrive until you
+              leave, and your reminders follow those times.
+            </p>
+            <WeeklyTimes slots={weekly} />
+          </Card>
+        )}
+        {mentor && (
+          <Card title="One visit">
+            <p className="mb-3 text-sm text-slate-600">
+              Coming on a day you usually don&apos;t? Mark that visit. For a
+              weekly meeting you can also open its day above and mark it there.
+            </p>
+            <AddVisitForm minDate={t} />
+          </Card>
+        )}
         {mentor && (
           <Card title="Visit period">
             <p className="mb-3 text-sm text-slate-600">
@@ -105,7 +130,7 @@ export async function CalendarPlan({ me }: { me: Member }) {
                   <PlanItem
                     key={p.id}
                     title={range(p.start_date, p.end_date)}
-                    detail={`${periodDaysLabel(p.weekdays)} ${p.start_time}–${p.end_time} · Helping ${p.team ?? "all subteams"}${p.note ? ` · ${p.note}` : ""}`}
+                    detail={`${periodDaysLabel(p.weekdays)} ${rowTimes(p)} · Helping ${p.team ?? "all subteams"}${p.note ? ` · ${p.note}` : ""}`}
                     remove={
                       <RemoveButton
                         action={removeMentorPeriod}
@@ -163,9 +188,7 @@ export async function CalendarPlan({ me }: { me: Member }) {
               <Field label="Arrive">
                 <TimeInput name="start_time" defaultValue="16:00" required />
               </Field>
-              <Field label="Leave">
-                <TimeInput name="end_time" defaultValue="19:00" required />
-              </Field>
+              <LeaveInput defaultValue="19:00" />
               <Field label="Helping" className="col-span-2">
                 <select name="team" className="input" defaultValue="">
                   <option value="">All subteams</option>
@@ -202,8 +225,12 @@ export async function CalendarPlan({ me }: { me: Member }) {
           <p className="mb-3 text-sm text-slate-600">
             Away for a few days? Add the dates and a short reason. Every meeting
             in between is answered &ldquo;Can&apos;t come&rdquo; for you with
-            that reason, including meetings added later. You can still change a
-            single answer yourself.
+            that reason, including meetings added later
+            {mentor && ", and your visits in those days are off"}. You can still{" "}
+            {mentor
+              ? "change a single answer, or add a visit"
+              : "change a single answer"}{" "}
+            yourself.
           </p>
           {absences.length > 0 && (
             <PlanList>
@@ -259,6 +286,7 @@ export async function CalendarPlan({ me }: { me: Member }) {
           </ActionForm>
         </Card>
 
+        {!mentor && (
         <Card title="Late to a weekly meeting">
           <p className="mb-3 text-sm text-slate-600">
             Always late to one of the weekly meetings, say because of a class?
@@ -322,6 +350,7 @@ export async function CalendarPlan({ me }: { me: Member }) {
             </ActionForm>
           )}
         </Card>
+        )}
       </div>
     </section>
   );

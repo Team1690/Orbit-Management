@@ -6,7 +6,7 @@ import { requireUser } from "@/lib/auth";
 import { one } from "@/lib/db";
 import { int, str, type FormState } from "@/lib/forms";
 import { LATE_BY_OPTIONS } from "@/lib/late-by";
-import { getMeeting, meetingWindow, rsvpDeadline, setRsvp, type Rsvp, type RsvpResponse } from "@/lib/meetings";
+import { getMeeting, isWeekly, meetingWindow, rsvpDeadline, setRsvp, type Rsvp, type RsvpResponse } from "@/lib/meetings";
 import { getMember } from "@/lib/members";
 import { getSettings } from "@/lib/settings";
 import { notifySubteamLeads } from "@/lib/subteam-alerts";
@@ -18,6 +18,8 @@ export async function respondRsvp(_: FormState, fd: FormData): Promise<FormState
   const note = str(fd, "note").slice(0, 300) || null;
   const lateBy = int(fd, "late_by");
   if (!meeting || meeting.cancelled || !meeting.rsvp) return { error: "This meeting isn't taking RSVPs." };
+  // At weekly meetings a mentor's planned visit is their answer.
+  if (user.role === "mentor" && isWeekly(meeting)) return { error: "Mark your visit in the Calendar instead: weekly meetings don't take answers from mentors." };
   const me = await getMember(user.id);
   const volunteered = !!(await one("SELECT 1 FROM volunteers WHERE meeting_id = ? AND user_id = ?", meeting.id, user.id));
   if (!me || (!volunteered && !inAudience(parseAudience(meeting.audience), audienceMember(me)))) {

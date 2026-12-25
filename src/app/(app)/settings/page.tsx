@@ -75,13 +75,19 @@ export default async function SettingsPage() {
           </Field>
           <Field
             label="Mentor visit reminder (hours before)"
-            hint="Each mentor gets a reminder this long before each visit they announced on the Mentors page, so they can say if they can't make it. Not 22:00–07:00. 0 turns it off."
+            hint="Each mentor gets a reminder this long before each visit they planned, so they can say if they can't make it. Not 22:00–07:00. 0 turns it off."
           >
             <input name="mentor_reminder_hours" type="number" min={0} max={24} defaultValue={s.mentor_reminder_hours} className="input" />
           </Field>
           <Field
+            label="No mentor until close: alert (hours before)"
+            hint="A weekly meeting where no mentor plans to stay until close is flagged red for captains and lead mentors. They also get an alert this long before it, or as soon as the last such mentor cancels. Not 22:00–07:00. 0 turns the alert off."
+          >
+            <input name="closing_alert_hours" type="number" min={0} max={168} defaultValue={s.closing_alert_hours} className="input" />
+          </Field>
+          <Field
             label="Check-in reminder, repeat every (hours)"
-            hint="Mentors, and anyone coming late to a weekly meeting every time, get a check-in reminder when they're due (the start, or the time they said they'd come), then again this often until they check in or the meeting ends. 0 sends just the first."
+            hint="Mentors with a planned visit, and members coming late to a weekly meeting every time, get a check-in reminder when they said they'd arrive, then again this often until they check in, their visit is over or the meeting ends. 0 sends just the first."
           >
             <input name="checkin_remind_every_hours" type="number" min={0} max={24} defaultValue={s.checkin_remind_every_hours} className="input" />
           </Field>
@@ -93,7 +99,7 @@ export default async function SettingsPage() {
           </Field>
           <Field
             label="Rides: remind who hasn't signed up every (hours)"
-            hint="Students who answered Coming or Late to a meeting with rides home but haven't signed up for a ride: this long after they answered (or when the meeting starts, if that's sooner), then this often until they sign up or the meeting ends. None between 22:00 and 07:00. 0 turns it off."
+            hint="Everyone who answered Coming or Late to a meeting with rides home, and mentors with a visit during it, but haven't signed up for a ride: this long after they answered (or when the meeting starts, if that's sooner), then this often until they sign up or the meeting ends. None between 22:00 and 07:00. 0 turns it off."
           >
             <input name="rides_remind_every_hours" type="number" min={0} max={48} defaultValue={s.rides_remind_every_hours} className="input" />
           </Field>

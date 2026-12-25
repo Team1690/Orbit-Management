@@ -1,22 +1,30 @@
 import type { Metadata } from "next";
+import Form from "next/form";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { deleteMeeting, setAttendance, setCancelled, setMemberRsvp, updateMeeting } from "@/actions/meetings";
 import { AudiencePicker } from "@/components/audience-picker";
 import { ActionForm, AutoRefresh, AutoSubmitSelect, ConfirmButton, Reveal, SubmitButton } from "@/components/client";
 import { MonitorIcon } from "@/components/icons";
+import { FILTER_FORM_CLASS, MemberFilterFields } from "@/components/member-filter";
+import { MyVisitAt } from "@/components/mentor-visits";
 import { AttendanceBadge, Badge, Banner, Card, Empty, Field, PageHeader } from "@/components/ui";
 import { computeAttendance, type AttendanceEntry } from "@/lib/attendance";
 import { audienceLabel, parseAudience } from "@/lib/audience";
 import { requireStaff } from "@/lib/auth";
 import { fmtDate, fmtDateTime, fmtTime, minutesLate } from "@/lib/format";
 import { LATE_BY_OPTIONS, lateByLabel } from "@/lib/late-by";
-import { getMeeting, meetingWindow } from "@/lib/meetings";
-import { listMembers } from "@/lib/members";
-import { getSettings } from "@/lib/settings";
+import { getMeeting, isWeekly, meetingWindow } from "@/lib/meetings";
+import { matchesFilter, param, rank, readMemberFilter } from "@/lib/member-filter";
+import { GRADES, SUBTEAMS, listMembers } from "@/lib/members";
+import { mentorPlan, visitTimes, withoutClosingMentor } from "@/lib/mentors";
+import { today } from "@/lib/periods";
+import { getSettings, tz } from "@/lib/settings";
 import { TimeInput } from "@/components/time-input";
 import { VolunteerFields } from "@/components/volunteer-fields";
 import { openSpots, slotLabel, slotsFor, volunteersFor } from "@/lib/volunteers";
+import { zonedToUtc } from "@/lib/timeutil";
+import { presentNow } from "@/lib/visits";
 
 export const metadata: Metadata = { title: "Meeting" };
 
@@ -30,14 +38,42 @@ const RSVP_COLOR = {
   none: "border-rose-300 text-rose-600",
 } as const;
 
+// The sheet's filters: the Members tab's, plus what people answered and whether they came.
+const WHO = [
+  { value: "", label: "Everyone" },
+  { value: "students", label: "Students" },
+  { value: "captains", label: "Captains" },
+  { value: "mentors", label: "Mentors" },
+  { value: "here", label: "At school now" },
+];
+const notHere = (e: AttendanceEntry) => e.status === "absent" || e.status === "missing";
+const ANSWERS: { value: string; label: string; pred: (e: AttendanceEntry) => boolean }[] = [
+  { value: "coming", label: "Coming", pred: (e) => e.rsvp?.response === "yes" },
+  { value: "coming_late", label: "Coming late", pred: (e) => e.rsvp?.response === "late" },
+  { value: "cant", label: "Can't come", pred: (e) => e.rsvp?.response === "no" },
+  { value: "no_answer", label: "No answer", pred: (e) => !e.rsvp },
+];
+const ARRIVALS: typeof ANSWERS = [
+  { value: "present", label: "Present", pred: (e) => e.status === "present" },
+  { value: "late", label: "Late", pred: (e) => e.status === "late" },
+  { value: "not_here", label: "Not here, no notice", pred: (e) => notHere(e) && !e.notice },
+  { value: "notice", label: "Not here, gave notice", pred: (e) => notHere(e) && e.notice },
+];
+const SORTS = [
+  { value: "", label: "Sort: status" },
+  { value: "name", label: "Sort: name" },
+  { value: "grade", label: "Sort: grade" },
+  { value: "subteam", label: "Sort: subteam" },
+];
+
 /** The RSVP dropdown's value for a member's answer. */
 function rsvpValue(e: AttendanceEntry) {
   if (!e.rsvp) return "none";
   return e.rsvp.response === "late" ? `late:${e.rsvp.late_by_min ?? ""}` : e.rsvp.response;
 }
 
-export default async function MeetingPage({ params }: PageProps<"/meetings/[id]">) {
-  await requireStaff();
+export default async function MeetingPage({ params, searchParams }: PageProps<"/meetings/[id]">) {
+  const me = await requireStaff();
   const id = Number((await params).id);
   const meeting = await getMeeting(id);
   if (!meeting) notFound();
@@ -52,11 +88,35 @@ export default async function MeetingPage({ params }: PageProps<"/meetings/[id]"
     ([a, ea], [b, eb]) => Number(ea.mentor) - Number(eb.mentor) || ORDER[ea.status] - ORDER[eb.status] || members.get(a)!.name.localeCompare(members.get(b)!.name),
   );
 
+  // At weekly meetings mentors go by the visits they planned, not an answer.
+  const weekly = isWeekly(meeting);
+  const byVisit = (e: AttendanceEntry) => weekly && e.mentor;
+  const uncovered = (await withoutClosingMentor([meeting])).has(id);
+  const myEntries =
+    weekly && me.role === "mentor" && !meeting.cancelled ? (await mentorPlan(meeting.date, 1))[0].entries.filter((e) => e.mentorId === me.id) : null;
+
+  const sp = await searchParams;
+  const f = readMemberFilter(sp);
+  const status = [...ANSWERS, ...ARRIVALS].find((o) => o.value === sp.status);
+  const sort = SORTS.some((o) => o.value === sp.sort) ? param(sp, "sort") : "";
+  const here = new Set(f.filter === "here" ? (await presentNow()).map((p) => p.user_id) : []);
+  const shown = rows.filter(
+    ([userId, e]) => matchesFilter(members.get(userId)!, f, here) && (!status || (status.pred(e) && !(byVisit(e) && ANSWERS.includes(status)))),
+  );
+  if (sort) {
+    const value = (userId: number) => {
+      const m = members.get(userId)!;
+      return sort === "grade" ? rank(GRADES, m.grade) : sort === "subteam" ? rank(SUBTEAMS, m.subteam) : 0;
+    };
+    shown.sort(([a], [b]) => value(a) - value(b) || members.get(a)!.name.localeCompare(members.get(b)!.name));
+  }
+  const filtered = !!(f.q || f.subteam || f.tag || f.filter || status || sort);
+
   const slots = (await slotsFor([id])).get(id) ?? [];
   const volunteers = (await volunteersFor([id])).get(id) ?? [];
   const open = await openSpots(id, slots, volunteers);
   const volunteerIds = new Set(volunteers.map((v) => v.user_id));
-  const oneOff = meeting.schedule_id === null;
+  const oneOff = !weekly;
 
   const count = (pred: (e: AttendanceEntry) => boolean) => rows.filter(([, e]) => pred(e)).length;
   const chips = started
@@ -70,7 +130,7 @@ export default async function MeetingPage({ params }: PageProps<"/meetings/[id]"
         { label: "Coming", n: count((e) => e.rsvp?.response === "yes"), tone: "green" as const },
         { label: "Late", n: count((e) => e.rsvp?.response === "late"), tone: "yellow" as const },
         { label: "Can't come", n: count((e) => e.rsvp?.response === "no"), tone: "red" as const },
-        { label: "No answer", n: count((e) => !e.rsvp), tone: "gray" as const },
+        { label: "No answer", n: count((e) => !e.rsvp && !byVisit(e)), tone: "gray" as const },
       ];
 
   return (
@@ -82,6 +142,7 @@ export default async function MeetingPage({ params }: PageProps<"/meetings/[id]"
           <span className="flex flex-wrap items-center gap-1.5">
             {fmtDate(meeting.date, true)} · {fmtTime(start)}–{fmtTime(end)}
             {meeting.cancelled ? <Badge tone="red">Cancelled</Badge> : null}
+            {uncovered ? <Badge tone="red">No mentor until close</Badge> : null}
             {!meeting.mandatory ? <Badge>Optional</Badge> : null}
             {!meeting.rsvp ? <Badge>No RSVP</Badge> : null}
             {meeting.open_to_all ? <Badge tone="green">Open to everyone</Badge> : null}
@@ -117,7 +178,17 @@ export default async function MeetingPage({ params }: PageProps<"/meetings/[id]"
         }
       />
 
+      {uncovered && (
+        <Banner tone="red">
+          <strong>No mentor stays until close ({fmtTime(end)}).</strong> Ask a mentor to mark a visit until close in the Calendar.
+        </Banner>
+      )}
       {meeting.notes && <Banner tone="blue">{meeting.notes}</Banner>}
+      {myEntries && (
+        <div className="mb-5">
+          <MyVisitAt meeting={meeting} entries={myEntries} today={today()} />
+        </div>
+      )}
 
       <div className="mb-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
         {chips.map((c) => (
@@ -164,12 +235,61 @@ export default async function MeetingPage({ params }: PageProps<"/meetings/[id]"
       )}
 
       <Card
-        title={`Attendance sheet (${rows.length})`}
-        actions={<span className="text-xs text-slate-500">Late = checked in more than {late_grace_min} min after start</span>}
+        title={`Attendance sheet (${shown.length === rows.length ? rows.length : `${shown.length} of ${rows.length}`})`}
+        actions={
+          <span className="text-xs text-slate-500">
+            Late = checked in more than {late_grace_min} min after {weekly ? "the start (mentors: after they planned to arrive)" : "start"}
+          </span>
+        }
         pad={false}
       >
+        {rows.length > 0 && (
+          // Stays where it is on the page; the key gives the controls their new values after Clear.
+          <Form
+            key={JSON.stringify([f, status?.value, sort])}
+            action={`/meetings/${id}`}
+            scroll={false}
+            className={`border-b border-slate-100 px-4 py-3 sm:px-5 ${FILTER_FORM_CLASS}`}
+          >
+            <MemberFilterFields value={f} people={WHO} />
+            <select name="status" defaultValue={status?.value ?? ""} className="input sm:w-auto" aria-label="Answer or arrival">
+              <option value="">Any answer</option>
+              <optgroup label="Answered">
+                {ANSWERS.map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.label}
+                  </option>
+                ))}
+              </optgroup>
+              {started && (
+                <optgroup label="Came">
+                  {ARRIVALS.map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+            </select>
+            <select name="sort" defaultValue={sort} className="input sm:w-auto" aria-label="Sort">
+              {SORTS.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+            <button className="btn btn-secondary">Apply</button>
+            {filtered && (
+              <Link href={`/meetings/${id}`} scroll={false} className="btn btn-ghost">
+                Clear
+              </Link>
+            )}
+          </Form>
+        )}
         {rows.length === 0 ? (
           <Empty>{slots.length ? "Nobody yet. Volunteers show up here once they sign up." : "No active members."}</Empty>
+        ) : shown.length === 0 ? (
+          <Empty>No members match.</Empty>
         ) : (
           <div className="table-wrap">
             <table className="table">
@@ -183,8 +303,10 @@ export default async function MeetingPage({ params }: PageProps<"/meetings/[id]"
                 </tr>
               </thead>
               <tbody>
-                {rows.map(([userId, e]) => {
+                {shown.map(([userId, e]) => {
                   const m = members.get(userId)!;
+                  /** When they were due: the start, or a mentor's planned arrival. */
+                  const dueAt = byVisit(e) && e.visit ? zonedToUtc(meeting.date, e.visit.start, tz()) : start;
                   return (
                     <tr key={userId}>
                       <td>
@@ -204,7 +326,12 @@ export default async function MeetingPage({ params }: PageProps<"/meetings/[id]"
                         {m.subteam && <div className="text-xs text-slate-500">{m.subteam}</div>}
                       </td>
                       <td>
-                        {meeting.rsvp ? (
+                        {byVisit(e) && e.visit ? (
+                          <>
+                            <div className="font-medium whitespace-nowrap tabular-nums">{visitTimes(e.visit)}</div>
+                            <div className="text-xs text-slate-500">Planned visit</div>
+                          </>
+                        ) : meeting.rsvp ? (
                           <form action={setMemberRsvp}>
                             <input type="hidden" name="meeting_id" value={id} />
                             <input type="hidden" name="user_id" value={userId} />
@@ -243,7 +370,7 @@ export default async function MeetingPage({ params }: PageProps<"/meetings/[id]"
                       </td>
                       <td className="whitespace-nowrap tabular-nums">
                         {e.firstIn ? fmtTime(e.firstIn) : <span className="text-slate-400">—</span>}
-                        {e.firstIn && e.status === "late" && <span className="ml-1.5 text-xs font-semibold text-amber-700">+{minutesLate(e.firstIn, start)} min</span>}
+                        {e.firstIn && e.status === "late" && <span className="ml-1.5 text-xs font-semibold text-amber-700">+{minutesLate(e.firstIn, dueAt)} min</span>}
                         {e.missedCheckout && <div className="text-xs font-medium text-rose-600">Not checked out</div>}
                       </td>
                       <td>

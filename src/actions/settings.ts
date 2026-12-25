@@ -6,6 +6,7 @@ import { all, one, run, tx } from "@/lib/db";
 import { DATE_RE, TIME_RE, int, str, type FormState } from "@/lib/forms";
 import { randomToken, verifyPassword } from "@/lib/password";
 import { meetingWindow, resyncSchedule, type Meeting } from "@/lib/meetings";
+import { saveMentorPlans } from "@/lib/mentors";
 import { today } from "@/lib/periods";
 import { getSettings, setSetting } from "@/lib/settings";
 import { isSlackWebhook, postToSlack } from "@/lib/slack";
@@ -23,6 +24,7 @@ export async function saveSettings(_: FormState, fd: FormData): Promise<FormStat
   const remindEvery = int(fd, "checkout_remind_every_hours");
   const missedAfter = int(fd, "missed_checkout_hours");
   const mentorRemind = int(fd, "mentor_reminder_hours");
+  const closingAlert = int(fd, "closing_alert_hours");
   const checkinEvery = int(fd, "checkin_remind_every_hours");
   const ridesAlert = int(fd, "rides_alert_hours");
   const ridesRemind = int(fd, "rides_remind_every_hours");
@@ -49,6 +51,9 @@ export async function saveSettings(_: FormState, fd: FormData): Promise<FormStat
   if (remindEvery === null || remindEvery < 0 || remindEvery > 24) return { error: "Remind about check-outs every 1–24 hours, or 0 to turn it off." };
   if (missedAfter === null || missedAfter < 1 || missedAfter > 48) return { error: "Mark a missed check-out 1–48 hours after the meeting ends." };
   if (mentorRemind === null || mentorRemind < 0 || mentorRemind > 24) return { error: "Remind mentors 1–24 hours before their visit, or 0 to turn it off." };
+  if (closingAlert === null || closingAlert < 0 || closingAlert > 168) {
+    return { error: "Alert about a meeting with no mentor until close 1–168 hours before it, or 0 to turn it off." };
+  }
   if (checkinEvery === null || checkinEvery < 0 || checkinEvery > 24) return { error: "Repeat the check-in reminder every 1–24 hours, or 0 for just one." };
   if (ridesAlert === null || ridesAlert < 0 || ridesAlert > 12) return { error: "Send who has no ride 1–12 hours before the meeting ends, or 0 to turn it off." };
   if (ridesRemind === null || ridesRemind < 0 || ridesRemind > 48) return { error: "Remind about signing up for a ride every 1–48 hours, or 0 to turn it off." };
@@ -69,6 +74,7 @@ export async function saveSettings(_: FormState, fd: FormData): Promise<FormStat
   await setSetting("checkout_remind_every_hours", remindEvery);
   await setSetting("missed_checkout_hours", missedAfter);
   await setSetting("mentor_reminder_hours", mentorRemind);
+  await setSetting("closing_alert_hours", closingAlert);
   await setSetting("checkin_remind_every_hours", checkinEvery);
   await setSetting("rides_alert_hours", ridesAlert);
   await setSetting("rides_remind_every_hours", ridesRemind);
@@ -155,7 +161,7 @@ export async function regenerateDisplayKey() {
 
 /**
  * Clears the team's history: every meeting that has ended (with its RSVPs, attendance corrections and
- * volunteers, which go with it), every finished check-in (all hours), and captain alerts. Members and
+ * volunteers, which go with it), every finished check-in (all hours), mentors' past visits, and captain alerts. Members and
  * their details and notes, settings, seasons, the weekly schedule, upcoming meetings and anyone checked
  * in right now are kept. Needs the captain's own password.
  */
@@ -165,6 +171,8 @@ export async function wipeHistory(_: FormState, fd: FormData): Promise<FormState
   if (!verifyPassword(str(fd, "password"), row?.password_hash)) return { error: "That password isn't right. Nothing was deleted." };
 
   const now = new Date();
+  // Past days stay saved, as empty: without their check-ins, mentors' old visits would all look missed.
+  await saveMentorPlans(now);
   const ended = (await all<Meeting>("SELECT * FROM meetings WHERE date <= ?", today())).filter((m) => meetingWindow(m).end <= now).map((m) => m.id);
   const counts = await tx(async () => {
     let meetings = 0;
@@ -173,6 +181,7 @@ export async function wipeHistory(_: FormState, fd: FormData): Promise<FormState
       meetings += (await run(`DELETE FROM meetings WHERE id IN (${ids.map(() => "?").join(",")})`, ...ids)).changes;
     }
     const visits = (await run("DELETE FROM visits WHERE check_out IS NOT NULL")).changes;
+    await run("DELETE FROM mentor_visit_log");
     await run("DELETE FROM alerts");
     return { meetings, visits };
   });

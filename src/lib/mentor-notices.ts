@@ -1,7 +1,8 @@
 import { addDays, localParts, zonedToUtc } from "./timeutil";
 import { all, run } from "./db";
 import { relativeDay } from "./format";
-import { mentorPlan } from "./mentors";
+import { meetingsBetween } from "./meetings";
+import { mentorPlan, plannedVisits, visitDuring, visitTimes } from "./mentors";
 import { pushToUsers } from "./push";
 import { getSettings } from "./settings";
 
@@ -49,9 +50,9 @@ export async function sendMentorVisitReminders(now = new Date()) {
   const local = localParts(now, timezone);
   if (local.hour < QUIET_END || local.hour >= QUIET_START) return;
 
+  const meetings = await meetingsBetween(local.date, addDays(local.date, 1), false);
   for (const day of await mentorPlan(local.date, 2)) {
-    for (const e of day.entries) {
-      if (e.skipped) continue;
+    for (const e of plannedVisits(day.entries)) {
       const left = zonedToUtc(day.date, e.start, timezone).getTime() - now.getTime();
       if (left <= 0 || left > hours * HOUR) continue;
       // Claim it first so two ticks can't both send.
@@ -65,10 +66,11 @@ export async function sendMentorVisitReminders(now = new Date()) {
       if (claimed.changes === 0) continue;
       // Already here (came early): nothing to remind.
       if ((await all("SELECT 1 FROM visits WHERE user_id = ? AND check_out IS NULL", e.mentorId)).length) continue;
+      const during = meetings.find((m) => m.date === day.date && visitDuring(e, m));
       const sent = await pushToUsers([e.mentorId], {
         title: `${relativeDay(day.date)} at ${e.start}: you're coming in`,
-        body: `${e.start}–${e.end}${e.note ? ` · ${e.note}` : ""}. Can't make it? Say so on the Mentors page so the team knows.`,
-        url: "/mentors",
+        body: `${visitTimes(e)}${during ? `, ${during.title}` : ""}${e.note ? ` · ${e.note}` : ""}. Can't make it? Say so in the Calendar so the team knows.`,
+        url: `/calendar?view=day&date=${day.date}`,
         tag: `mentor-visit-${day.date}`,
       }).catch((err) => {
         console.error("[orbit] mentor visit reminder push failed", err);

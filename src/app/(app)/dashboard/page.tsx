@@ -4,6 +4,7 @@ import { captainCheckIn, captainCheckOut, checkOutEveryone } from "@/actions/pre
 import { AutoRefresh, ConfirmButton, CopyButton, SubmitButton } from "@/components/client";
 import { AlertIcon, MonitorIcon, PlusIcon } from "@/components/icons";
 import { ExcuseButton, LeaveTag } from "@/components/leave-request";
+import { skipLabel } from "@/components/mentor-visits";
 import { PushToggle } from "@/components/push-toggle";
 import { AttendanceBadge, Avatar, Badge, Banner, Card, Empty, PageHeader, RsvpBadge, Stat } from "@/components/ui";
 import { alertsToday } from "@/lib/alerts";
@@ -12,9 +13,9 @@ import { requireStaff } from "@/lib/auth";
 import { fmtDate, fmtDuration, fmtHours, fmtTime, minutesLate, pct, relativeDay } from "@/lib/format";
 import { rsvpDetail } from "@/lib/late-by";
 import { audienceLabel, parseAudience } from "@/lib/audience";
-import { meetingWindow, meetingsBetween, type Meeting } from "@/lib/meetings";
+import { isWeekly, meetingWindow, meetingsBetween, type Meeting } from "@/lib/meetings";
 import { listMembers, type Member } from "@/lib/members";
-import { mentorPlan } from "@/lib/mentors";
+import { meetingMentors, mentorPlan, visitTimes, withoutClosingMentor } from "@/lib/mentors";
 import { currentPeriod, today } from "@/lib/periods";
 import { vapidPublicKey } from "@/lib/push";
 import { getSettings } from "@/lib/settings";
@@ -56,6 +57,9 @@ async function MeetingPanel({ meeting, members }: { meeting: Meeting; members: M
   // The counts and lists are students; mentors get their own list at the bottom.
   const rows = everyone.filter(([, e]) => !e.mentor);
   const mentorRows = everyone.filter(([, e]) => e.mentor).sort(([a], [b]) => (members.get(a)?.name ?? "").localeCompare(members.get(b)?.name ?? ""));
+  // At weekly meetings mentors go by the visits they planned: when they arrive and leave.
+  const visiting = isWeekly(meeting) ? (await meetingMentors([meeting])).get(meeting.id)! : null;
+  const uncovered = !!visiting && !visiting.closing && now < end;
   const by = (pred: (e: AttendanceEntry) => boolean) => rows.filter(([, e]) => pred(e)).map(([id]) => id);
 
   const coming = by((e) => e.rsvp?.response === "yes");
@@ -79,6 +83,7 @@ async function MeetingPanel({ meeting, members }: { meeting: Meeting; members: M
 
   return (
     <Card
+      className={uncovered ? "border-rose-300" : ""}
       title={
         <span className="flex flex-wrap items-center gap-1.5">
           <span>
@@ -87,6 +92,7 @@ async function MeetingPanel({ meeting, members }: { meeting: Meeting; members: M
           </span>
           <Badge>{meeting.schedule_id === null ? "One-off" : "Weekly"}</Badge>
           {forWho && <Badge tone="blue">For: {forWho}</Badge>}
+          {uncovered && <Badge tone="red">No mentor until close</Badge>}
         </span>
       }
       actions={
@@ -207,27 +213,62 @@ async function MeetingPanel({ meeting, members }: { meeting: Meeting; members: M
         !started && <p className="text-sm text-slate-500">RSVPs are off for this meeting.</p>
       )}
 
-      {mentorRows.length > 0 && (
+      {visiting ? (
         <div className="mt-4 border-t border-slate-100 pt-4">
-          <div className="mb-2 text-xs font-semibold tracking-wide text-violet-600 uppercase">Mentors ({mentorRows.length})</div>
+          <div className="mb-2 text-xs font-semibold tracking-wide text-violet-600 uppercase">Mentors ({visiting.coming.length})</div>
+          {uncovered && (
+            <p className="mb-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-medium text-rose-800">
+              {visiting.coming.length ? `Nobody stays until close (${fmtTime(end)}).` : "No mentor has a visit planned for this meeting."}
+            </p>
+          )}
           <ul className="space-y-1.5">
-            {mentorRows.map(([id, e]) => (
-              <li key={id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
-                <Link href={`/members/${id}`} className="hover:underline">
-                  {members.get(id)?.name ?? "?"}
-                </Link>
-                <span className="flex items-center gap-1.5">
-                  {e.firstIn && <span className="text-xs text-slate-500 tabular-nums">in {fmtTime(e.firstIn)}</span>}
-                  {started ? (
-                    <AttendanceBadge entry={e} />
-                  ) : (
-                    <RsvpBadge response={e.rsvp?.response} lateByMin={e.rsvp?.late_by_min} leavingEarly={e.rsvp?.leaving_early} />
-                  )}
-                </span>
-              </li>
-            ))}
+            {visiting.coming.map((v) => {
+              const e = mentorRows.find(([id]) => id === v.mentorId)?.[1];
+              return (
+                <li key={v.mentorId} className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-sm">
+                  <span className="min-w-0">
+                    <Link href={`/members/${v.mentorId}`} className="font-medium hover:underline">
+                      {v.name}
+                    </Link>
+                    {v.subteam && <span className="ml-1.5 text-xs text-slate-500">{v.subteam}</span>}
+                    {v.note && <span className="block text-xs text-slate-500">{v.note}</span>}
+                  </span>
+                  <span className="flex items-center gap-1.5">
+                    <span className="font-medium text-slate-700 tabular-nums">{visitTimes(v)}</span>
+                    {e?.firstIn && <span className="text-xs text-slate-500 tabular-nums">in {fmtTime(e.firstIn)}</span>}
+                    {e && e.status !== "upcoming" && <AttendanceBadge entry={e} />}
+                  </span>
+                </li>
+              );
+            })}
           </ul>
+          {visiting.cant.length > 0 && (
+            <p className="mt-2 text-xs text-slate-500">Can&apos;t come: {visiting.cant.map((e) => `${e.name} (${visitTimes(e)})`).join(", ")}</p>
+          )}
         </div>
+      ) : (
+        mentorRows.length > 0 && (
+          <div className="mt-4 border-t border-slate-100 pt-4">
+            <div className="mb-2 text-xs font-semibold tracking-wide text-violet-600 uppercase">Mentors ({mentorRows.length})</div>
+            <ul className="space-y-1.5">
+              {mentorRows.map(([id, e]) => (
+                <li key={id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                  <Link href={`/members/${id}`} className="hover:underline">
+                    {members.get(id)?.name ?? "?"}
+                  </Link>
+                  <span className="flex items-center gap-1.5">
+                    {e.firstIn && <span className="text-xs text-slate-500 tabular-nums">in {fmtTime(e.firstIn)}</span>}
+                    {started ? (
+                      <AttendanceBadge entry={e} />
+                    ) : (
+                      <RsvpBadge response={e.rsvp?.response} lateByMin={e.rsvp?.late_by_min} leavingEarly={e.rsvp?.leaving_early} />
+                    )}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )
       )}
     </Card>
   );
@@ -286,6 +327,10 @@ export default async function DashboardPage({ searchParams }: PageProps<"/dashbo
     .filter((m): m is Meeting => !!m)
     .sort((a, b) => meetingWindow(a).start.getTime() - meetingWindow(b).start.getTime());
 
+  // This week's weekly meetings where no mentor stays until close.
+  const uncoveredIds = await withoutClosingMentor(notOver.filter((m) => m.date <= addDays(t, 7)));
+  const uncovered = notOver.filter((m) => uncoveredIds.has(m.id));
+
   const lowAttendance = [...summaries]
     .filter(([id, s]) => students.has(id) && s.meetings >= 3 && (s.rate ?? 1) < 0.7)
     .sort((a, b) => (a[1].rate ?? 0) - (b[1].rate ?? 0))
@@ -333,6 +378,21 @@ export default async function DashboardPage({ searchParams }: PageProps<"/dashbo
         <Banner tone="blue">
           Your team is set up. Next: add your weekly meeting times on the <Link href="/meetings" className="link">Meetings</Link> page,
           then <Link href="/members/new" className="link">add your members</Link>.
+        </Banner>
+      )}
+
+      {uncovered.length > 0 && (
+        <Banner tone="red">
+          <strong>No mentor until close</strong> at {uncovered.length === 1 ? "a weekly meeting" : `${uncovered.length} weekly meetings`} this week:{" "}
+          {uncovered.map((m, i) => (
+            <span key={m.id}>
+              {i > 0 && ", "}
+              <Link href={`/meetings/${m.id}`} className="font-medium underline">
+                {relativeDay(m.date)} {m.start_time}–{m.end_time}
+              </Link>
+            </span>
+          ))}
+          . Ask a mentor to mark a visit until close in the Calendar.
         </Banner>
       )}
 
@@ -534,12 +594,12 @@ export default async function DashboardPage({ searchParams }: PageProps<"/dashbo
             ) : (
               <ul className="space-y-2 text-sm">
                 {mentorsToday.map((e) => (
-                  <li key={`${e.kind}-${e.slotId ?? e.periodId ?? e.changeId}`} className={`flex items-center justify-between gap-2 ${e.skipped ? "text-slate-400" : ""}`}>
+                  <li key={e.key} className={`flex items-center justify-between gap-2 ${e.skipped ? "text-slate-400" : ""}`}>
                     <Link href={`/members/${e.mentorId}`} className={`truncate hover:underline ${e.skipped ? "line-through" : ""}`}>
                       {e.name}
                     </Link>
                     <span className="shrink-0 text-xs tabular-nums">
-                      {e.skipped ? "can't come" : `${e.start}–${e.end}`}
+                      {e.skipped ? skipLabel(e).toLowerCase() : visitTimes(e)}
                       {present.some((p) => p.user_id === e.mentorId) && <Badge tone="green">here</Badge>}
                     </span>
                   </li>
