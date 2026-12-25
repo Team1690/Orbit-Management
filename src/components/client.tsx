@@ -5,19 +5,31 @@ import { useActionState, useEffect, useState, type ReactNode } from "react";
 import { useFormStatus } from "react-dom";
 import type { FormState } from "@/lib/forms";
 
-/** A form bound to a Server Action that returns FormState; shows its error/success message. */
+const blockReset = (e: Event) => e.preventDefault();
+/** React resets a form after its action, also when it returned an error. A stable ref, so the listener is there when it does. */
+function keepValues(form: HTMLFormElement | null) {
+  form?.addEventListener("reset", blockReset);
+  return () => form?.removeEventListener("reset", blockReset);
+}
+
+/**
+ * A form bound to a Server Action that returns FormState; shows its error/success message.
+ * `keep`: what was typed stays after saving or an error (long forms) instead of going back to the defaults.
+ */
 export function ActionForm({
   action,
   children,
   className,
+  keep = false,
 }: {
   action: (state: FormState, formData: FormData) => Promise<FormState>;
   children: ReactNode;
   className?: string;
+  keep?: boolean;
 }) {
   const [state, formAction] = useActionState(action, undefined);
   return (
-    <form action={formAction} className={className}>
+    <form ref={keep ? keepValues : undefined} action={formAction} className={className}>
       {children}
       {state?.error && <p className="mt-2 text-sm font-medium text-rose-600">{state.error}</p>}
       {state?.message && <p className="mt-2 text-sm font-medium text-emerald-700">{state.message}</p>}

@@ -47,6 +47,7 @@ export default async function MeetingsPage({ searchParams }: PageProps<"/meeting
   const now = new Date();
   const people = await listMembers();
   const students = people.filter((p) => p.role !== "mentor");
+  const allMentors = people.filter((p) => p.role === "mentor");
   const upcoming = (await meetingsBetween(t, addDays(t, schedule_days_ahead))).filter((m) => meetingWindow(m).end > now);
   const slots = await slotsFor(upcoming.map((m) => m.id));
   const volunteers = await volunteersFor(upcoming.map((m) => m.id));
@@ -301,7 +302,7 @@ export default async function MeetingsPage({ searchParams }: PageProps<"/meeting
 
           <div id="new-meeting" className="scroll-mt-20">
             <Card title="One-off meeting" className={newDate ? "ring-2 ring-brand-500" : ""}>
-              <ActionForm action={createMeeting} className="grid grid-cols-2 gap-3">
+              <ActionForm keep action={createMeeting} className="grid grid-cols-2 gap-3">
                 <Field label="Title" className="col-span-2">
                   <input name="title" placeholder="e.g. Saturday build day" required autoFocus={!!newDate} className="input" />
                 </Field>
@@ -348,7 +349,7 @@ export default async function MeetingsPage({ searchParams }: PageProps<"/meeting
                 <Field label="Reminder (hours before)" className="col-span-2" hint="Notifies everyone invited, except those who said they can't come. Leave empty for no reminder.">
                   <input name="reminder_hours" type="number" min={1} max={168} placeholder="e.g. 2" className="input" />
                 </Field>
-                <AudiencePicker students={students} selected={null} allowNone className="col-span-2" />
+                <AudiencePicker students={students} mentors={allMentors} selected={null} allowNone className="col-span-2" />
                 <VolunteerFields className="col-span-2" />
                 <div className="col-span-2">
                   <SubmitButton className="btn btn-primary w-full">Create meeting</SubmitButton>

@@ -413,7 +413,7 @@ export default async function MeetingPage({ params, searchParams }: PageProps<"/
       <div className="mt-5 flex flex-wrap items-start gap-3">
         <Reveal label="Edit meeting details">
           <Card title="Edit meeting" className="w-full max-w-xl">
-            <ActionForm action={updateMeeting.bind(null, id)} className="grid grid-cols-2 gap-3">
+            <ActionForm keep action={updateMeeting.bind(null, id)} className="grid grid-cols-2 gap-3">
               <Field label="Title" className="col-span-2">
                 <input name="title" defaultValue={meeting.title} required className="input" />
               </Field>
@@ -467,6 +467,7 @@ export default async function MeetingPage({ params, searchParams }: PageProps<"/
               </Field>
               <AudiencePicker
                 students={[...members.values()].filter((s) => s.active && s.role !== "mentor")}
+                mentors={oneOff ? [...members.values()].filter((s) => s.active && s.role === "mentor") : undefined}
                 selected={parseAudience(meeting.audience)}
                 allowNone={oneOff}
                 className="col-span-2"

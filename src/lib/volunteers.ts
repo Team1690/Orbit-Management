@@ -6,8 +6,8 @@ import { listMembers, type Member } from "./members";
 import { pushToUsers } from "./push";
 import { today } from "./periods";
 
-// Volunteers for one-off meetings. A captain asks for, say, 3 from Mechanical and 2 from anyone;
-// students who aren't already expected see the request on their home screen and get a notification,
+// Volunteers for one-off meetings. A captain asks for, say, a mentor, 3 from Mechanical and 2 from anyone;
+// those who aren't already expected see the request on their home screen and get a notification,
 // and can only say yes. A volunteer is then expected like everyone invited (attendance, RSVP set to
 // "Coming", the meeting's reminder). If spots are still open `volunteer_reask_hours` after the first
 // ask, everyone who could still fill one is asked again. Called on creation and every minute.
@@ -117,21 +117,27 @@ export async function sendVolunteerAsks(now = new Date()) {
     const slots = slotMap.get(m.id) ?? [];
     const volunteers = volunteerMap.get(m.id) ?? [];
     const open = await openSpots(m.id, slots, volunteers);
-    const spots = [...open.values()].reduce((a, b) => a + b, 0);
-    const to = askable(m, people, slots, volunteers, open).map((s) => s.id);
-    if (spots === 0 || to.length === 0) continue;
-
+    const asked = askable(m, people, slots, volunteers, open);
     const { start, end } = meetingWindow(m);
-    const sent = await pushToUsers(to, {
-      title: again ? `Still need volunteers: ${m.title}` : `Volunteers needed: ${m.title}`,
-      body: `${relativeDay(m.date)} ${fmtTime(start)}–${fmtTime(end)}. ${spots} spot${spots === 1 ? "" : "s"} ${again ? "still " : ""}open. Tap to volunteer.`,
-      url: "/",
-      tag: `volunteer-${m.id}`,
-    }).catch((err) => {
-      console.error("[orbit] volunteer request push failed", err);
-      return 0;
-    });
-    console.info(`[orbit] volunteer ${again ? "re-ask" : "ask"} for meeting ${m.id}: ${to.length} people, sent to ${sent} devices`);
+    // Mentors and students each hear about their own spots.
+    for (const mentors of [true, false]) {
+      const to = asked.filter((p) => (p.role === "mentor") === mentors).map((p) => p.id);
+      if (to.length === 0) continue;
+      const spots = slots.filter((s) => (s.team === MENTOR_SLOT) === mentors).reduce((n, s) => n + (open.get(s.id) ?? 0), 0);
+      const who = mentors ? (spots === 1 ? "mentor volunteer" : "mentor volunteers") : "volunteers";
+      const sent = await pushToUsers(to, {
+        title: again ? `Still need ${mentors && spots === 1 ? "a " : ""}${who}: ${m.title}` : `${who[0].toUpperCase()}${who.slice(1)} needed: ${m.title}`,
+        body: `${relativeDay(m.date)} ${fmtTime(start)}–${fmtTime(end)}. ${spots} spot${spots === 1 ? "" : "s"} ${again ? "still " : ""}open. Tap to volunteer.`,
+        url: "/",
+        tag: `volunteer-${m.id}`,
+      }).catch((err) => {
+        console.error("[orbit] volunteer request push failed", err);
+        return 0;
+      });
+      console.info(
+        `[orbit] volunteer ${again ? "re-ask" : "ask"} for meeting ${m.id}: ${to.length} asked (${mentors ? "mentors" : "students"}), ${spots} open, sent to ${sent} devices`,
+      );
+    }
   }
 }
 

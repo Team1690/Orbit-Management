@@ -45,7 +45,7 @@ function readVolunteerRequest(fd: FormData, audience: string | null) {
   const slots = [...wanted].map(([team, n]) => ({ team: team || null, wanted: n }));
   // With the whole team expected (mentors included) there's nobody left to volunteer.
   if (slots.length && audience === null) {
-    return { error: "Everyone, mentors included, is already expected at this meeting, so nobody could volunteer. Under \"Who needs to come\", pick teams or people, or \"Only volunteers\"." } as const;
+    return { error: "The whole team, mentors included, is already invited to this meeting and gets asked \"Will you come?\", so nobody is left to volunteer. Under \"Who needs to come\", pick teams or people, or \"Only volunteers\"." } as const;
   }
   let reaskHours: number | null = null;
   if (str(fd, "vol_reask_hours")) {
