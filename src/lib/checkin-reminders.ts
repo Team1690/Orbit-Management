@@ -1,6 +1,8 @@
 import { computeAttendance } from "./attendance";
 import { all, run } from "./db";
+import { canSee } from "./meeting-access";
 import { isWeekly, meetingWindow, meetingsOn, type Meeting } from "./meetings";
+import { getMember } from "./members";
 import { mentorPlan, plannedVisits, visitDuring, type PlannedVisit } from "./mentors";
 import { pushToUsers } from "./push";
 import { getSettings } from "./settings";
@@ -55,7 +57,10 @@ async function remindMentors(date: string, every: number, timezone: string, now:
     const claimed = already
       ? await run("UPDATE mentor_checkin_reminders SET sent = ?, last_at = ? WHERE user_id = ? AND date = ? AND start_time = ? AND sent = ?", owed, now.toISOString(), v.mentorId, date, v.start, already)
       : await run("INSERT INTO mentor_checkin_reminders (user_id, date, start_time, sent, last_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING", v.mentorId, date, v.start, owed, now.toISOString());
-    if (claimed.changes > 0) await remindMentor(v, meetings.find((m) => visitDuring(v, m)), already === 0);
+    if (claimed.changes === 0) continue;
+    // Not the name of a closed meeting they aren't invited to.
+    const mentor = await getMember(v.mentorId);
+    await remindMentor(v, meetings.find((m) => visitDuring(v, m) && !!mentor && canSee(m, mentor)), already === 0);
   }
 }
 

@@ -12,7 +12,7 @@ import { SignupRequests } from "@/components/signup-requests";
 import { requireStaff } from "@/lib/auth";
 import { fmtHours, fmtTime, pct } from "@/lib/format";
 import { matchesFilter, param, rank, readMemberFilter } from "@/lib/member-filter";
-import { GRADES, SUBTEAMS, listMembers, roleLabel, type Member } from "@/lib/members";
+import { GRADES, SUBTEAMS, listInfoAccounts, listMembers, roleLabel, type Member } from "@/lib/members";
 import { periodTotals } from "@/lib/mentor-attendance";
 import { currentPeriod, today } from "@/lib/periods";
 import { hoursByUser, presentNow } from "@/lib/visits";
@@ -26,6 +26,7 @@ const FILTERS = [
   { value: "here", label: "At school now" },
   { value: "not_joined", label: "No password yet" },
   { value: "inactive", label: "Inactive" },
+  { value: "info", label: "Info center" },
 ];
 
 const SORTS = [
@@ -51,7 +52,8 @@ export default async function MembersPage({ searchParams }: PageProps<"/members"
   const askingToLeave = present.filter((p) => p.excuse_requested_at);
   const asking = new Map(askingToLeave.map((p) => [p.user_id, p.excuse_requested_at!]));
 
-  const members = (await listMembers({ includeInactive: f.filter === "inactive" })).filter((m) => matchesFilter(m, f, here));
+  const everyone = f.filter === "info" ? await listInfoAccounts() : await listMembers({ includeInactive: f.filter === "inactive" });
+  const members = everyone.filter((m) => matchesFilter(m, f, here));
 
   // The list comes sorted by name, which also breaks ties.
   const hoursOf = (m: Member) => hours.get(m.id)?.ms ?? 0;
@@ -180,6 +182,7 @@ export default async function MembersPage({ searchParams }: PageProps<"/members"
                             <span className="flex gap-1">
                               {m.role === "captain" && <Badge tone="blue">Captain</Badge>}
                               {m.role === "mentor" && <Badge tone="purple">{roleLabel(m)}</Badge>}
+                              {m.role === "info" && <Badge tone="gray">{roleLabel(m)}</Badge>}
                               {m.role === "member" && !!m.subteam_lead && <Badge tone="blue">Subteam lead</Badge>}
                               {!m.has_password && <Badge tone="yellow">No password</Badge>}
                               {!m.active && <Badge>Inactive</Badge>}

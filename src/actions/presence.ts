@@ -2,11 +2,12 @@
 
 import { revalidatePath } from "next/cache";
 import { canCheckOutSelf, getUser, isStaff, requireStaff, requireUser, viewsSubteam, type SessionUser } from "@/lib/auth";
-import { getMember } from "@/lib/members";
+import { getMember, onTeam } from "@/lib/members";
 import { all, run } from "@/lib/db";
 import { notifyExcused, notifyLeaveRequest } from "@/lib/leave-requests";
 import { fmtTime } from "@/lib/format";
 import { extractCode, verifyQrCode } from "@/lib/qr";
+import { teamsViewed } from "@/lib/subteam-view";
 import { checkIn, checkOut, excuse, memberCheckoutFrom, openVisit } from "@/lib/visits";
 
 export type ScanResult = { ok: boolean; message: string };
@@ -15,6 +16,7 @@ export type ScanResult = { ok: boolean; message: string };
 export async function checkInWithScan(scanned: string): Promise<ScanResult> {
   const user = await getUser();
   if (!user) return { ok: false, message: "You're logged out. Log in and scan again." };
+  if (user.role === "info") return { ok: false, message: "The Info center doesn't check in. Log in with your own account." };
   const code = extractCode(scanned);
   if (!code || !(await verifyQrCode(code))) {
     return { ok: false, message: "That code isn't valid or has expired. Scan the code on the screen again." };
@@ -45,12 +47,13 @@ export async function checkOutSelf() {
   revalidatePath("/", "layout");
 }
 
-/** Captains and lead mentors can check out (and excuse) anyone; a subteam lead or a mentor, students on their own subteams. */
+/** Captains and lead mentors can check out (and excuse) anyone; a subteam lead, students on their own subteam; a mentor, on any team of theirs. */
 async function canCheckOut(user: SessionUser, targetId: number) {
   if (isStaff(user)) return true;
   if (!viewsSubteam(user)) return false;
   const [viewer, target] = await Promise.all([getMember(user.id), getMember(targetId)]);
-  return !!viewer && !!target?.subteam && target.role !== "mentor" && viewer.subteams.includes(target.subteam);
+  if (!viewer || !target || target.role === "mentor" || target.role === "info") return false;
+  return teamsViewed(viewer).some((team) => onTeam(target, team));
 }
 
 /** A subteam lead or mentor checks out someone on their own subteam (captains and lead mentors can check out anyone). */

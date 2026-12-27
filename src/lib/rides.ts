@@ -117,6 +117,7 @@ export function boardFrom(rides: Ride[], savedSeats?: Map<number, number>) {
 
 /** Whether this person can sign up for this meeting's rides: mentors and captains for any; members when invited or it's open. */
 export async function canRide(user: { id: number; role: string }, m: Meeting, member?: Member) {
+  if (user.role === "info") return false;
   if (user.role !== "member") return true;
   if (m.open_to_all) return true;
   if (member && inAudience(parseAudience(m.audience), member)) return true;
@@ -125,7 +126,8 @@ export async function canRide(user: { id: number; role: string }, m: Meeting, me
 
 /**
  * People who should say how they're getting home: invited (a mentor through any of their subteams) or
- * volunteering, and not "can't come". At a weekly meeting, the mentors who planned a visit during it.
+ * volunteering, and not "can't come". At a weekly meeting, the mentors who planned a visit during it, unless
+ * it's closed to them.
  */
 export async function expectedRiders(m: Meeting) {
   const audience = parseAudience(m.audience);
@@ -134,7 +136,7 @@ export async function expectedRiders(m: Meeting) {
   const notComing = await ids("SELECT user_id FROM rsvps WHERE meeting_id = ? AND response = 'no'");
   const visiting = isWeekly(m) ? new Set((await meetingMentors([m])).get(m.id)!.coming.map((v) => v.mentorId)) : null;
   return (await listMembers()).filter((s) => {
-    if (visiting && s.role === "mentor") return visiting.has(s.id);
+    if (visiting && s.role === "mentor") return visiting.has(s.id) && (!!m.open_to_all || inAudience(audience, audienceMember(s)));
     return (volunteers.has(s.id) || inAudience(audience, audienceMember(s))) && !notComing.has(s.id);
   });
 }

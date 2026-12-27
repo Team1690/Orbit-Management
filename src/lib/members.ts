@@ -90,7 +90,10 @@ export const SCHOOL_SUBJECTS = [
   "French",
 ];
 
-export const ROLE_LABEL: Record<Role, string> = { member: "Member", captain: "Captain", mentor: "Mentor" };
+/** Whether someone is on a team: their main subteam (a mentor's every one) or an extra team like Strategy. */
+export const onTeam = (m: Pick<Member, "subteams" | "teams">, team: string) => m.subteams.includes(team) || m.teams.includes(team);
+
+export const ROLE_LABEL: Record<Role, string> = { member: "Member", captain: "Captain", mentor: "Mentor", info: "Info center" };
 
 type RoleFlags = Pick<Member, "role" | "lead_mentor" | "subteam_lead">;
 
@@ -160,10 +163,16 @@ export async function setMentorSubteams(userId: number, subteams: string[]) {
   }
 }
 
+/** Everyone on the team (not the Info center: that's a screen's account). */
 export async function listMembers(opts: { includeInactive?: boolean } = {}) {
-  return (await all<MemberRow>(`SELECT ${MEMBER_COLUMNS} FROM users WHERE (? = 1 OR active = 1) ORDER BY lower(name)`, !!opts.includeInactive)).map(
-    withTeams,
-  );
+  return (
+    await all<MemberRow>(`SELECT ${MEMBER_COLUMNS} FROM users WHERE role <> 'info' AND (? = 1 OR active = 1) ORDER BY lower(name)`, !!opts.includeInactive)
+  ).map(withTeams);
+}
+
+/** The Info center accounts, inactive ones too: only for the Members page. */
+export async function listInfoAccounts() {
+  return (await all<MemberRow>(`SELECT ${MEMBER_COLUMNS} FROM users WHERE role = 'info' ORDER BY lower(name)`)).map(withTeams);
 }
 
 /** Active members who are students (captains and members, not mentors). */

@@ -4,7 +4,8 @@ import { cache } from "react";
 import { nowIso, one, run } from "./db";
 import { randomToken, sha256 } from "./password";
 
-export type Role = "member" | "captain" | "mentor";
+/** "info" is the Info center: a screen's account, not a person. It only looks (requireViewer), and no list of people has it. */
+export type Role = "member" | "captain" | "mentor" | "info";
 /**
  * lead_mentor: a mentor with the captains' Dashboard, Members and Hours (not Settings or Meetings).
  * subteam_lead: a member who can view their own subteam's attendance (see /subteam), like a mentor can.
@@ -32,9 +33,17 @@ export const getUser = cache(async (): Promise<SessionUser | null> => {
   return user ?? null;
 });
 
-export async function requireUser(): Promise<SessionUser> {
+/** Any account, the Info center's too: only for the pages it may look at (its code, the Calendar and Rides). */
+export async function requireViewer(): Promise<SessionUser> {
   const user = await getUser();
   if (!user) redirect("/login");
+  return user;
+}
+
+/** Someone on the team. The Info center is sent back to its own page, from every other page and every action. */
+export async function requireUser(): Promise<SessionUser> {
+  const user = await requireViewer();
+  if (user.role === "info") redirect(homeFor(user));
   return user;
 }
 
@@ -104,7 +113,12 @@ export async function endSession() {
 }
 
 export function homeFor(user: { role: Role }) {
-  return user.role === "captain" ? "/dashboard" : "/";
+  return user.role === "captain" ? "/dashboard" : user.role === "info" ? "/code" : "/";
+}
+
+/** Who can show the check-in code: captains, lead mentors and the Info center. */
+export function showsCode(user: Pick<SessionUser, "role" | "lead_mentor"> | null | undefined) {
+  return isStaff(user) || user?.role === "info";
 }
 
 export async function hasAnyUsers() {

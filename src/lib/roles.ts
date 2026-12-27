@@ -16,6 +16,9 @@ export const isRoleChoice = (v: string): v is RoleChoice => ROLE_CHOICES.some((r
 export const roleChoiceLabel = (v: RoleChoice) => ROLE_CHOICES.find((r) => r.value === v)!.label;
 export const isMentorChoice = (v: RoleChoice) => v === "mentor" || v === "lead_mentor";
 
+/** The Info center (auth.ts): only captains add one, on the Add members page, and it can't be changed into a person or back. */
+export const INFO_FIELDS = { role: "info", leadMentor: false, subteamLead: false } as const satisfies RoleFields;
+
 export type RoleFields = { role: Role; leadMentor: boolean; subteamLead: boolean };
 
 /** How a choice is stored: "lead_mentor" is a mentor with the lead flag, "subteam_lead" a member with theirs. */

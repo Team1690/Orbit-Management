@@ -1,16 +1,15 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { cancelRide, declineOffer, driveRide, rideWith, takeBus, waitForRide } from "@/actions/rides";
-import { ActionForm, ConfirmButton, Reveal, SubmitButton } from "@/components/client";
+import { ActionForm, AutoRefresh, ConfirmButton, Reveal, SubmitButton } from "@/components/client";
 import { InvitePicker, type Invitable } from "@/components/invite-picker";
 import { CarPeople, DriverInvites, LeavingNow, RideInvites } from "@/components/ride-people";
 import { Badge, CHIP_CLASS, Card, Empty, Field, PageHeader } from "@/components/ui";
-import { audienceMember, inAudience, parseAudience } from "@/lib/audience";
-import { isStaff, requireUser } from "@/lib/auth";
+import { requireViewer } from "@/lib/auth";
 import { all } from "@/lib/db";
 import { firstName, fmtDate, relativeDay } from "@/lib/format";
-import { isWeekly, type Meeting } from "@/lib/meetings";
-import { getMember } from "@/lib/members";
+import { meetingAccess } from "@/lib/meeting-access";
+import { isClosed, isWeekly, type Meeting } from "@/lib/meetings";
 import { visitsOfMentor } from "@/lib/mentors";
 import { canCallNow } from "@/lib/ride-calls";
 import { invitesOf, savedByDriver } from "@/lib/ride-signups";
@@ -29,7 +28,6 @@ import {
   type Ride,
 } from "@/lib/rides";
 import { getSettings } from "@/lib/settings";
-import { volunteeredMeetingIds } from "@/lib/volunteers";
 
 export const metadata: Metadata = { title: "Rides" };
 
@@ -224,23 +222,19 @@ function Choices({ m, cars, mine, busTimes, invites }: { m: Meeting; cars: Car[]
 }
 
 export default async function RidesPage({ searchParams }: PageProps<"/rides">) {
-  const user = await requireUser();
+  const user = await requireViewer();
+  /** The Info center looks at who drives whom, without signing up for anything. */
+  const info = user.role === "info";
   const { m: wanted } = await searchParams;
-  const me = await getMember(user.id);
-  const staff = isStaff(user);
+  const { me, seesAll: staff, invited, sees } = await meetingAccess(user.id);
   const lead = user.role === "member" && !!me?.subteam_lead;
-  const volunteered = await volunteeredMeetingIds(user.id);
   const signedUp = new Set((await all<{ meeting_id: number }>("SELECT meeting_id FROM rides WHERE user_id = ?", user.id)).map((r) => r.meeting_id));
   const withRides = await rideMeetings();
   const visits = user.role === "mentor" ? await visitsOfMentor(user.id, withRides) : null;
   // Captains and lead mentors see every rides meeting; everyone else the ones they're invited to or open ones.
-  // Mentors see the weekly ones they planned a visit during.
-  const meetings = withRides.filter(
-    (x) =>
-      staff ||
-      !!x.open_to_all ||
-      signedUp.has(x.id) ||
-      (visits && isWeekly(x) ? visits.has(x.id) : volunteered.has(x.id) || (!!me && inAudience(parseAudience(x.audience), audienceMember(me)))),
+  // Mentors see the weekly ones they planned a visit during, and the Info center every one that isn't closed.
+  const meetings = withRides.filter((x) =>
+    info ? !isClosed(x) : staff || !!x.open_to_all || signedUp.has(x.id) || (visits && isWeekly(x) ? sees(x) && visits.has(x.id) : invited(x)),
   );
 
   if (meetings.length === 0) {
@@ -249,7 +243,8 @@ export default async function RidesPage({ searchParams }: PageProps<"/rides">) {
         <PageHeader title="Rides home" />
         <Card>
           <Empty>
-            No meetings with rides coming up. When a captain turns on rides for a meeting, you&apos;ll sign up here for how you&apos;re getting home.
+            No meetings with rides coming up.
+            {!info && " When a captain turns on rides for a meeting, you'll sign up here for how you're getting home."}
           </Empty>
         </Card>
       </div>
@@ -293,8 +288,9 @@ export default async function RidesPage({ searchParams }: PageProps<"/rides">) {
 
   return (
     <div className="mx-auto max-w-2xl space-y-4">
+      {info && <AutoRefresh seconds={60} />}
       {leavingFrom && callable && <LeavingNow meeting={leavingFrom} driverId={user.id} passengers={callable.passengers} />}
-      <RideInvites userId={user.id} />
+      {!info && <RideInvites userId={user.id} />}
       <PageHeader title="Rides home" subtitle={`${m.title} · ${fmtDate(m.date)} · ${m.start_time}–${m.end_time}`} />
 
       {meetings.length > 1 && (
@@ -309,13 +305,14 @@ export default async function RidesPage({ searchParams }: PageProps<"/rides">) {
               <span className="block font-semibold">{relativeDay(x.date)}</span>
               <span className="block text-xs">
                 {x.start_time}–{x.end_time}
-                {signedUp.has(x.id) ? " · signed up" : " · sign up"}
+                {!info && (signedUp.has(x.id) ? " · signed up" : " · sign up")}
               </span>
             </Link>
           ))}
         </nav>
       )}
 
+      {!info && (
       <Card title="Your ride home">
         {!mine ? (
           <>
@@ -413,6 +410,7 @@ export default async function RidesPage({ searchParams }: PageProps<"/rides">) {
           </div>
         )}
       </Card>
+      )}
 
       {unsigned.length > 0 && (
         <Card title={`Not signed up yet (${unsigned.length})`}>
@@ -462,7 +460,7 @@ export default async function RidesPage({ searchParams }: PageProps<"/rides">) {
               <span className="font-medium">
                 {BUS_ROUTES[b]} ({board.buses[b].length})
               </span>
-              <span className="text-xs text-slate-500"> · reminder at {busTimes[b]}</span>
+              {!info && <span className="text-xs text-slate-500"> · reminder at {busTimes[b]}</span>}
               {board.buses[b].length > 0 && <div className="text-slate-700">{names(board.buses[b])}</div>}
             </li>
           ))}

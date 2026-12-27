@@ -2,6 +2,7 @@
 
 import { useActionState, useState } from "react";
 import type { FormState } from "@/lib/forms";
+import { keepValues } from "@/components/client";
 import { TimeInput } from "@/components/time-input";
 
 export function VisitRow({
@@ -47,7 +48,7 @@ export function VisitRow({
 
   return (
     <li className="bg-slate-50 px-4 py-3 sm:px-5">
-      <form action={action} className="flex flex-wrap items-end gap-2">
+      <form ref={keepValues} data-keep={state?.error ? "" : undefined} action={action} className="flex flex-wrap items-end gap-2">
         <label className="text-xs">
           <span className="label text-xs">Date</span>
           <input type="date" name="date" defaultValue={date} required className="input py-1.5" />

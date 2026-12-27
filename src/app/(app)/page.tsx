@@ -8,23 +8,23 @@ import { InstallPrompt } from "@/components/install-prompt";
 import { SubteamNextMeeting } from "@/components/subteam-next-meeting";
 import { ReminderPrompt } from "@/components/push-toggle";
 import { RideInvites } from "@/components/ride-people";
-import { ScheduledVisits, VisitRecords } from "@/components/mentor-records";
+import { ScheduledVisits } from "@/components/mentor-records";
 import { PersonAvatar } from "@/components/person-avatar";
 import { AttendanceBadge, Badge, Banner, Card, Empty, RsvpBadge, Stat } from "@/components/ui";
 import { VisitRow } from "@/components/visit-row";
 import { computeAttendance, summaryFor } from "@/lib/attendance";
 import { canCheckOutSelf, requireUser } from "@/lib/auth";
 import { firstName, fmtDate, fmtDay, fmtDuration, fmtHours, fmtTime, pct, relativeDay } from "@/lib/format";
-import { audienceLabel, audienceMember, inAudience, parseAudience } from "@/lib/audience";
-import { isWeekly, meetingWindow, meetingsBetween, openRsvpMeetings, rsvpDeadline, rsvpsFor, type Meeting } from "@/lib/meetings";
-import { getMember } from "@/lib/members";
-import { mentorRecords, periodTotals } from "@/lib/mentor-attendance";
+import { audienceLabel, parseAudience } from "@/lib/audience";
+import { meetingAccess } from "@/lib/meeting-access";
+import { isClosed, isWeekly, meetingWindow, meetingsBetween, openRsvpMeetings, rsvpDeadline, rsvpsFor, type Meeting } from "@/lib/meetings";
+import { periodTotals } from "@/lib/mentor-attendance";
 import { mentorPlan, visitTimes, visitsOfMentor, withoutClosingMentor } from "@/lib/mentors";
 import { currentPeriod, thisWeek, today } from "@/lib/periods";
 import { vapidPublicKey } from "@/lib/push";
 import { getSettings, tz } from "@/lib/settings";
 import { runTick } from "@/lib/tick";
-import { requestsFor, slotLabel, volunteeredMeetingIds } from "@/lib/volunteers";
+import { requestsFor, slotLabel } from "@/lib/volunteers";
 import { boardFrom, rideMeetings, rideSummary, ridesFor } from "@/lib/rides";
 import { addDays, localParts } from "@/lib/timeutil";
 import { memberCheckoutFrom, openVisit, recentVisits, userHours } from "@/lib/visits";
@@ -56,10 +56,7 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
 
   const { rsvp_close_hours } = await getSettings();
   const publicKey = await vapidPublicKey();
-  const me = await getMember(user.id);
-  const volunteered = await volunteeredMeetingIds(user.id);
-  /** Meetings this member is expected at (the whole team, one of their teams, picked by name, or volunteered). A mentor's every subteam counts. */
-  const forMe = (m: Meeting) => !!me && (volunteered.has(m.id) || inAudience(parseAudience(m.audience), audienceMember(me)));
+  const { me, seesAll, invited: forMe, sees } = await meetingAccess(user.id);
   const volunteerRequests = me ? await requestsFor(me) : [];
   // Weekly meetings don't ask mentors: their planned visits say when they come.
   const rsvpMeetings = (await openRsvpMeetings()).filter((m) => forMe(m) && !(mentor && isWeekly(m)));
@@ -68,23 +65,19 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
   const soon = await meetingsBetween(t, addDays(t, 13), false);
   /** A mentor's visits during the coming weekly meetings. */
   const visitAt = mentor ? await visitsOfMentor(user.id, soon) : new Map();
-  /** Expected there: a mentor at a weekly meeting, if they planned a visit during it. */
-  const expected = (m: Meeting) => (mentor && isWeekly(m) ? visitAt.has(m.id) : forMe(m));
-  // Captains and lead mentors see every upcoming meeting; everyone else only the ones they're expected at.
-  const seesAll = user.role === "captain" || (user.role === "mentor" && !!me?.lead_mentor);
-  const upcoming = soon
-    .filter((m) => (seesAll || forMe(m) || expected(m) || !!m.open_to_all) && meetingWindow(m).end > new Date())
-    .slice(0, seesAll ? 10 : 6);
+  /** Expected there: a mentor at a weekly meeting they see, if they planned a visit during it. */
+  const expected = (m: Meeting) => (mentor && isWeekly(m) ? sees(m) && visitAt.has(m.id) : forMe(m));
+  const upcoming = soon.filter((m) => sees(m) && meetingWindow(m).end > new Date()).slice(0, seesAll ? 10 : 6);
   const uncovered = seesAll ? await withoutClosingMentor(upcoming) : new Set<number>();
   const upcomingRsvps = new Map((await rsvpsFor(upcoming.map((m) => m.id))).filter((r) => r.user_id === user.id).map((r) => [r.meeting_id, r]));
 
-  /** Open meetings in the next two weeks that this person isn't expected at: welcome, not required. */
-  const openToMe = soon.filter(
-    (m) => !!m.open_to_all && !forMe(m) && meetingWindow(m).start > new Date() && !volunteerRequests.some((r) => r.meeting.id === m.id),
-  );
+  /** Students: open meetings in the next two weeks that they aren't expected at (welcome, not required). Mentors have them in "Coming up". */
+  const openToMe = mentor
+    ? []
+    : soon.filter(
+        (m) => !!m.open_to_all && !forMe(m) && meetingWindow(m).start > new Date() && !volunteerRequests.some((r) => r.meeting.id === m.id),
+      );
 
-  // Recent attendance: a mentor's planned visits, a student's meetings.
-  const records = mentor ? ((await mentorRecords(addDays(t, -30), t, [user.id])).get(user.id) ?? []).filter((r) => r.over).reverse().slice(0, 6) : [];
   const past = mentor
     ? []
     : (await meetingsBetween(addDays(t, -30), t, false))
@@ -235,7 +228,7 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
 
       {/* Mentors and subteam leads see who on their subteam is coming to the next meeting. */}
       {(mentor || (user.role === "member" && !!user.subteam_lead)) &&
-        me?.subteams.map((st) => <SubteamNextMeeting key={st} subteam={st} title={`${st} · next meeting`} fold />)}
+        me?.subteams.map((st) => <SubteamNextMeeting key={st} team={st} viewerId={user.id} title={`${st} · next meeting`} fold />)}
 
       {!mentor && mentorsToday.length > 0 && (
         <Card
@@ -366,7 +359,7 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
                     <div className="flex flex-wrap items-center gap-1.5 text-sm font-medium">
                       {m.title}
                       {forWho && <Badge tone="blue">For: {forWho}</Badge>}
-                      {!!m.open_to_all && <Badge tone="green">Open</Badge>}
+                      {mentor ? isClosed(m) && <Badge tone="red">Closed</Badge> : !!m.open_to_all && <Badge tone="green">Open</Badge>}
                       {uncovered.has(m.id) && <Badge tone="red">No mentor until close</Badge>}
                     </div>
                     <div className="text-xs text-slate-500">
@@ -385,7 +378,9 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
                       leavingEarly={upcomingRsvps.get(m.id)?.leaving_early}
                     />
                   ) : !forMe(m) ? (
-                    <span className="shrink-0 text-xs text-slate-400">{m.open_to_all ? "Open: come if you'd like" : "Not required for you"}</span>
+                    <span className="shrink-0 text-xs text-slate-400">
+                      {!m.open_to_all ? "Not required for you" : mentor ? "Come if you'd like" : "Open: come if you'd like"}
+                    </span>
                   ) : null}
                 </li>
               );
@@ -394,31 +389,32 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
         )}
       </Card>
 
-      <Card title="My recent attendance" pad={!mentor}>
-        {mentor ? (
-          <VisitRecords records={records} link={seesAll} empty="No planned visits in the last 30 days." />
-        ) : past.length === 0 ? (
-          <Empty>No past meetings yet.</Empty>
-        ) : (
-          <ul className="divide-y divide-slate-100">
-            {past.map((m) => {
-              const entry = pastAttendance.get(m.id)?.get(user.id);
-              return (
-                <li key={m.id} className="flex items-center justify-between gap-3 py-2.5">
-                  <div>
-                    <div className="text-sm font-medium">{m.title}</div>
-                    <div className="text-xs text-slate-500">
-                      {fmtDate(m.date)}
-                      {entry?.firstIn && ` · arrived ${fmtTime(entry.firstIn)}`}
+      {/* Mentors have their check-ins below; captains and lead mentors see how their planned visits went on the member's page. */}
+      {!mentor && (
+        <Card title="My recent attendance">
+          {past.length === 0 ? (
+            <Empty>No past meetings yet.</Empty>
+          ) : (
+            <ul className="divide-y divide-slate-100">
+              {past.map((m) => {
+                const entry = pastAttendance.get(m.id)?.get(user.id);
+                return (
+                  <li key={m.id} className="flex items-center justify-between gap-3 py-2.5">
+                    <div>
+                      <div className="text-sm font-medium">{m.title}</div>
+                      <div className="text-xs text-slate-500">
+                        {fmtDate(m.date)}
+                        {entry?.firstIn && ` · arrived ${fmtTime(entry.firstIn)}`}
+                      </div>
                     </div>
-                  </div>
-                  <AttendanceBadge entry={entry} />
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </Card>
+                    <AttendanceBadge entry={entry} />
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </Card>
+      )}
 
       <Card title={mentor ? "My recent check-ins" : "My recent visits"} pad={!mentor}>
         {visits.length === 0 ? (

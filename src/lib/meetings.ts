@@ -1,3 +1,4 @@
+import { parseAudience } from "./audience";
 import { all, one, run, tx } from "./db";
 import { getSettings, tz } from "./settings";
 import { addDays, localParts, weekdayOf, zonedToUtc } from "./timeutil";
@@ -92,6 +93,14 @@ export function isWeekly(m: Pick<Meeting, "schedule_id">) {
   return m.schedule_id !== null;
 }
 
+/**
+ * Closed: only the people invited see it. One-off meetings are closed when they're marked so; weekly ones when
+ * they're for some teams only (a weekly meeting for the whole team is everyone's, and has no mark of its own).
+ */
+export function isClosed(m: Pick<Meeting, "open_to_all" | "schedule_id" | "audience">) {
+  return !m.open_to_all && (!isWeekly(m) || parseAudience(m.audience) !== null);
+}
+
 export function meetingWindow(m: Pick<Meeting, "date" | "start_time" | "end_time">) {
   const zone = tz();
   const start = zonedToUtc(m.date, m.start_time, zone);
@@ -119,11 +128,11 @@ export function meetingsOn(date: string) {
   return meetingsBetween(date, date, false);
 }
 
-/** The meeting happening now, or else the next one today or later. */
-export async function currentOrNextMeeting(now = new Date()) {
+/** The meeting happening now, or else the next one today or later. `closed`: closed meetings count too. */
+export async function currentOrNextMeeting({ closed = true, now = new Date() }: { closed?: boolean; now?: Date } = {}) {
   const t = localParts(now, tz()).date;
   for (const m of await meetingsBetween(t, addDays(t, 14), false)) {
-    if (meetingWindow(m).end > now) return m;
+    if (meetingWindow(m).end > now && (closed || !isClosed(m))) return m;
   }
   return undefined;
 }

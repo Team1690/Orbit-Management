@@ -12,6 +12,7 @@ import {
   HomeIcon,
   LogoutIcon,
   OrbitLogo,
+  QrIcon,
   ScanIcon,
   SlidersIcon,
   UserIcon,
@@ -26,11 +27,15 @@ const SUBTEAM_LINK: NavLink = { href: "/subteam", label: "Subteam", icon: UsersI
 const RIDES_LINK: NavLink = { href: "/rides", label: "Rides", icon: CarIcon };
 const PROFILE_LINK: NavLink = { href: "/profile", label: "Profile", icon: UserIcon };
 
-// Scan isn't a tab: it's the home screen's Check in card and the icon in the top bar.
-const MEMBER_LINKS: NavLink[] = [HOME_LINK, CALENDAR_LINK, RIDES_LINK, PROFILE_LINK];
+// Scan and Profile aren't tabs: they're icons in the top bar (Profile is in the desktop bar too), and Scan is
+// also the home screen's Check in card.
+const MEMBER_LINKS: NavLink[] = [HOME_LINK, CALENDAR_LINK, RIDES_LINK];
 
 /** Subteam leads and mentors also get their subteam's page, after Home. */
-const SUBTEAM_LINKS: NavLink[] = [HOME_LINK, SUBTEAM_LINK, CALENDAR_LINK, RIDES_LINK, PROFILE_LINK];
+const SUBTEAM_LINKS: NavLink[] = [HOME_LINK, SUBTEAM_LINK, CALENDAR_LINK, RIDES_LINK];
+
+/** The Info center's screen: the check-in code, the calendar and the rides, to look at only. */
+const INFO_LINKS: NavLink[] = [{ href: "/code", label: "Check-in code", icon: QrIcon }, CALENDAR_LINK, RIDES_LINK];
 
 // Hours isn't a tab: the Members page sorts by hours and links to the full hours report.
 const STAFF_LINKS: NavLink[] = [
@@ -188,7 +193,7 @@ export function Nav({
   logout,
 }: {
   name: string;
-  role: "member" | "captain" | "mentor";
+  role: "member" | "captain" | "mentor" | "info";
   subteamLead: boolean;
   leadMentor: boolean;
   teamName: string;
@@ -196,27 +201,24 @@ export function Nav({
 }) {
   const pathname = usePathname();
   const captain = role === "captain";
-  // Captains reach Profile from their home screen (and the desktop bar), keeping the phone tab bar free.
-  const profile = PROFILE_LINK;
-  const tabs = captain
-    ? CAPTAIN_LINKS
-    : leadMentor
-      ? LEAD_MENTOR_LINKS
-      : role === "mentor" || subteamLead
-        ? SUBTEAM_LINKS
-        : MEMBER_LINKS;
-  const desktop = captain
-    ? [...CAPTAIN_LINKS, profile, { href: "/settings", label: "Settings", icon: SlidersIcon }]
-    : leadMentor
-      ? [...LEAD_MENTOR_LINKS, PROFILE_LINK]
-      : tabs;
+  const info = role === "info";
+  const tabs = info
+    ? INFO_LINKS
+    : captain
+      ? CAPTAIN_LINKS
+      : leadMentor
+        ? LEAD_MENTOR_LINKS
+        : role === "mentor" || subteamLead
+          ? SUBTEAM_LINKS
+          : MEMBER_LINKS;
+  const desktop = info ? tabs : [...tabs, PROFILE_LINK, ...(captain ? [{ href: "/settings", label: "Settings", icon: SlidersIcon }] : [])];
   useSwipeTabs(tabs, pathname);
 
   return (
     <>
       <header className="safe-top sticky top-0 z-30 border-b border-slate-200 bg-white/90 backdrop-blur">
         <div className="mx-auto flex h-14 max-w-6xl items-center gap-3 px-4 sm:px-6">
-          <Link href={captain ? "/dashboard" : "/"} className="flex min-w-0 items-center gap-2">
+          <Link href={info ? "/code" : captain ? "/dashboard" : "/"} className="flex min-w-0 items-center gap-2">
             <OrbitLogo />
             <span className="truncate font-bold tracking-tight text-slate-900">{teamName}</span>
           </Link>
@@ -249,18 +251,24 @@ export function Nav({
                 </Link>
               </>
             )}
-            {leadMentor && (
-              <Link href="/profile" className="btn btn-ghost btn-sm md:hidden" aria-label="Profile">
-                <UserIcon />
-              </Link>
-            )}
-            {role !== "mentor" && (captain || pathname !== "/scan") && (
+            {role !== "mentor" && !info && (captain || pathname !== "/scan") && (
               <Link href="/scan" className="btn btn-ghost btn-sm" aria-label="Scan check-in code">
                 <ScanIcon />
                 <span className="hidden sm:inline">Scan</span>
               </Link>
             )}
             <span className="hidden px-2 text-sm text-slate-500 lg:inline">{name}</span>
+            {/* Phones: Profile sits here instead of in the tab bar. Captains reach theirs from "My day". */}
+            {!captain && !info && (
+              <Link
+                href="/profile"
+                className={`btn btn-ghost btn-sm md:hidden ${isActive(pathname, "/profile") ? "bg-brand-50 text-brand-700" : ""}`}
+                aria-label="Profile"
+                title="Profile"
+              >
+                <UserIcon />
+              </Link>
+            )}
             <ThemeToggle />
             <form action={logout}>
               <button type="submit" className="btn btn-ghost btn-sm" aria-label="Log out" title="Log out">

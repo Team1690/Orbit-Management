@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { CalendarPlan } from "@/components/calendar-plan";
-import { Reveal } from "@/components/client";
+import { AutoRefresh, Reveal } from "@/components/client";
 import {
   AddVisitForm,
   EntryActions,
@@ -15,23 +15,20 @@ import {
 } from "@/components/icons";
 import { PersonAvatar } from "@/components/person-avatar";
 import { Badge, Card, Empty, RsvpBadge } from "@/components/ui";
-import {
-  audienceLabel,
-  audienceMember,
-  inAudience,
-  parseAudience,
-} from "@/lib/audience";
-import { isStaff, requireUser } from "@/lib/auth";
+import { audienceLabel, parseAudience } from "@/lib/audience";
+import { requireViewer } from "@/lib/auth";
 import { all } from "@/lib/db";
 import { fmtDate } from "@/lib/format";
+import { meetingAccess } from "@/lib/meeting-access";
 import {
+  isClosed,
   isWeekly,
   meetingsBetween,
   rsvpsFor,
   type Meeting,
   type Rsvp,
 } from "@/lib/meetings";
-import { SUBTEAMS, getMember, listMembers } from "@/lib/members";
+import { SUBTEAMS, listMembers } from "@/lib/members";
 import {
   mentorPlan,
   visitDuring,
@@ -41,20 +38,21 @@ import {
 } from "@/lib/mentors";
 import { today } from "@/lib/periods";
 import { addDays, weekdayOf } from "@/lib/timeutil";
-import { volunteeredMeetingIds } from "@/lib/volunteers";
 
 export const metadata: Metadata = { title: "Calendar" };
 
 // Everyone's calendar of meetings, by day, week or month (weeks start on Sunday, one row per week).
 // Captains and lead mentors see every meeting; everyone else sees the meetings they, or one of their
-// teams, are invited to, the ones they volunteered for, and every open meeting. Same rule as Home.
+// teams, are invited to, the ones they volunteered for, and every open meeting. Same rule as Home
+// (meeting-access.ts).
 // On top of the meetings: mentors' planned visits and people's planned absences. Captains and lead
 // mentors see everyone's. In the week and month views everyone else sees the mentors visiting their own
 // teams; the day view lists every mentor coming that day, so anyone knows who to ask for help. Absences:
 // mentors and subteam leads their subteams'; everyone their own. Below, the
 // "Plan ahead" panel (calendar-plan.tsx) adds absences, standing lates and mentors' visits.
-// Mentors mark their visits to weekly meetings here: the day view has the form on each one. Captains and
-// lead mentors see the weekly meetings where no mentor stays until close in red.
+// Mentors mark their visits to weekly meetings here: the day view has the form on each one. Captains, lead
+// mentors and mentors see the weekly meetings where no mentor is marked "until close" in red.
+// The Info center only looks: the meetings that aren't closed, and every mentor who's coming.
 
 type Away = {
   id: number;
@@ -119,7 +117,7 @@ function tone(m: Meeting, uncovered: boolean) {
 export default async function CalendarPage({
   searchParams,
 }: PageProps<"/calendar">) {
-  const user = await requireUser();
+  const user = await requireViewer();
   const sp = await searchParams;
   const view: View = VIEWS.some((v) => v.value === sp.view)
     ? (sp.view as View)
@@ -147,33 +145,18 @@ export default async function CalendarPage({
     title = monthTitle(first);
   }
 
-  const [me, volunteered, inRange] = await Promise.all([
-    getMember(user.id),
-    volunteeredMeetingIds(user.id),
-    meetingsBetween(from, to),
-  ]);
-  const seesAll = isStaff(user);
-  // A mentor can be in several main subteams; any of them counts.
-  const who = me && audienceMember(me);
-  /** Meetings the viewer is expected at: invited (themselves or a team of theirs) or volunteered. */
-  const forMe = (m: Meeting) =>
-    volunteered.has(m.id) ||
-    (!!who && inAudience(parseAudience(m.audience), who));
+  const [{ me, volunteered, seesAll, invited, sees }, inRange] =
+    await Promise.all([meetingAccess(user.id), meetingsBetween(from, to)]);
   const mentor = user.role === "mentor";
+  const info = user.role === "info";
   const days = Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000) + 1;
   const plan = await mentorPlan(from, days);
   const myEntries = new Map(
     plan.map((d) => [d.date, d.entries.filter((e) => e.mentorId === user.id)]),
   );
-  /** A weekly meeting the viewer, a mentor, has a visit during, whoever it's for. */
-  const visiting = (m: Meeting) =>
-    mentor &&
-    isWeekly(m) &&
-    (myEntries.get(m.date) ?? []).some((e) => visitDuring(e, m));
-  const meetings = inRange.filter(
-    (m) => seesAll || !!m.open_to_all || forMe(m) || visiting(m),
-  );
-  const uncovered = seesAll
+  const meetings = inRange.filter((m) => (info ? !isClosed(m) : sees(m)));
+  const seesUncovered = seesAll || mentor;
+  const uncovered = seesUncovered
     ? await withoutClosingMentor(meetings)
     : new Set<number>();
   const mine = new Map(
@@ -223,7 +206,7 @@ export default async function CalendarPage({
 
   const visitsOn = new Map<string, PlanEntry[]>();
   for (const day of plan) {
-    const list = day.entries.filter(showsVisit);
+    const list = day.entries.filter((e) => showsVisit(e) && !(info && e.skipped));
     if (list.length) visitsOn.set(day.date, list);
   }
   const away = (
@@ -262,6 +245,7 @@ export default async function CalendarPage({
 
   return (
     <div>
+      {info && <AutoRefresh seconds={60} />}
       <div className="mb-4 space-y-3">
         <div
           role="tablist"
@@ -504,7 +488,8 @@ export default async function CalendarPage({
           {(byDate.get(date) ?? []).length === 0 ? (
             <Card>
               <Empty>
-                No meetings{seesAll ? "" : " for you"} on this day.
+                No {info && "open "}meetings{seesAll || info ? "" : " for you"} on
+                this day.
                 {seesAll && (
                   <>
                     {" "}
@@ -523,7 +508,7 @@ export default async function CalendarPage({
                     meeting={m}
                     rsvp={mine.get(m.id)}
                     staff={seesAll}
-                    expected={forMe(m)}
+                    expected={!info && invited(m)}
                     volunteered={volunteered.has(m.id)}
                     uncovered={uncovered.has(m.id)}
                     myVisits={
@@ -582,7 +567,7 @@ export default async function CalendarPage({
           <span className="size-2.5 rounded-sm bg-slate-200" /> Optional or
           cancelled
         </span>
-        {seesAll && (
+        {seesUncovered && (
           <span className="flex items-center gap-1.5">
             <span className="size-2.5 rounded-sm bg-rose-200" /> No mentor
             until close
@@ -592,13 +577,15 @@ export default async function CalendarPage({
           <span className="size-2.5 rounded-sm bg-violet-200" /> Mentors coming
           {!seesAll && view !== "day" && helpsMe.size > 0 && " to your teams"}
         </span>
-        <span className="flex items-center gap-1.5">
-          <span className="size-2.5 rounded-sm bg-amber-100" />{" "}
-          {showOverlays ? "Away" : "You're away"}
-        </span>
+        {!info && (
+          <span className="flex items-center gap-1.5">
+            <span className="size-2.5 rounded-sm bg-amber-100" />{" "}
+            {showOverlays ? "Away" : "You're away"}
+          </span>
+        )}
       </div>
 
-      {me && <CalendarPlan me={me} />}
+      {me && !info && <CalendarPlan me={me} />}
     </div>
   );
 }
@@ -792,7 +779,7 @@ function DayMeeting({
   /** Expected at this meeting: shows their own answer. */
   expected: boolean;
   volunteered: boolean;
-  /** No mentor stays until it closes (shown to captains and lead mentors). */
+  /** No mentor is marked "until close" (shown to captains, lead mentors and mentors). */
   uncovered: boolean;
   /** For mentors at a weekly meeting: their visits that day, instead of an answer. */
   myVisits: PlanEntry[] | null;
@@ -836,6 +823,11 @@ function DayMeeting({
         </p>
       )}
       {myVisits && <MyVisitAt meeting={m} entries={myVisits} today={t} />}
+      {uncovered && myVisits?.some((e) => !e.skipped && visitDuring(e, m) && e.end >= m.end_time) && (
+        <p className="mt-2 text-xs text-rose-700">
+          Closing this meeting? Change your visit to &quot;Until close&quot;: a leaving time doesn&apos;t count.
+        </p>
+      )}
       {staff && (
         <Link
           href={`/meetings/${m.id}`}

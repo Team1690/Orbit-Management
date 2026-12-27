@@ -14,7 +14,7 @@ import { LeaveInput, TimeInput } from "@/components/time-input";
 import { Badge, Field } from "@/components/ui";
 import { fmtDate } from "@/lib/format";
 import { WEEKDAY_NAMES, type Meeting } from "@/lib/meetings";
-import { MEETING_CANCELLED, UNTIL_CLOSE_END, rowTimes, staysUntilClose, visitDuring, visitTimes, type MentorSlot, type PlanEntry } from "@/lib/mentors";
+import { MEETING_CANCELLED, UNTIL_CLOSE_END, rowTimes, visitDuring, visitTimes, type MentorSlot, type PlanEntry } from "@/lib/mentors";
 import { weekdayOf } from "@/lib/timeutil";
 
 // A mentor's own visits, marked and changed the same way in the Calendar and on a meeting's page.
@@ -208,7 +208,6 @@ export function MyVisitAt({ meeting: m, entries, today }: { meeting: Meeting; en
               <span className="flex flex-wrap items-center gap-1.5">
                 <span className={`font-medium tabular-nums ${e.skipped ? "text-slate-400 line-through" : ""}`}>{visitTimes(e)}</span>
                 <EntryBadges entry={e} />
-                {!e.skipped && staysUntilClose(e, m) && !e.untilClose && <Badge tone="green">Until close</Badge>}
                 {e.note && <span className="text-xs text-slate-500">{e.note}</span>}
               </span>
               {!past && <EntryActions entry={e} date={m.date} />}

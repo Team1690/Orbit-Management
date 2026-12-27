@@ -5,16 +5,20 @@ import { useActionState, useEffect, useState, type ReactNode } from "react";
 import { useFormStatus } from "react-dom";
 import type { FormState } from "@/lib/forms";
 
-const blockReset = (e: Event) => e.preventDefault();
-/** React resets a form after its action, also when it returned an error. A stable ref, so the listener is there when it does. */
-function keepValues(form: HTMLFormElement | null) {
+/** React resets a form after its action, also when the action returned an error: by then the form carries data-keep. */
+const blockReset = (e: Event) => {
+  if (e.currentTarget instanceof HTMLFormElement && e.currentTarget.dataset.keep !== undefined) e.preventDefault();
+};
+/** The ref of a form that keeps what was typed while it has data-keep. A stable one, so the listener is there when the reset comes. */
+export function keepValues(form: HTMLFormElement | null) {
   form?.addEventListener("reset", blockReset);
   return () => form?.removeEventListener("reset", blockReset);
 }
 
 /**
  * A form bound to a Server Action that returns FormState; shows its error/success message.
- * `keep`: what was typed stays after saving or an error (long forms) instead of going back to the defaults.
+ * After an error, what was typed stays, so only the mistake needs fixing. After saving, the form goes back to
+ * its defaults, unless `keep` (long forms) keeps what was typed then too.
  */
 export function ActionForm({
   action,
@@ -29,7 +33,7 @@ export function ActionForm({
 }) {
   const [state, formAction] = useActionState(action, undefined);
   return (
-    <form ref={keep ? keepValues : undefined} action={formAction} className={className}>
+    <form ref={keepValues} data-keep={keep || state?.error ? "" : undefined} action={formAction} className={className}>
       {children}
       {state?.error && <p className="mt-2 text-sm font-medium text-rose-600">{state.error}</p>}
       {state?.message && <p className="mt-2 text-sm font-medium text-emerald-700">{state.message}</p>}

@@ -9,7 +9,7 @@ import { DATE_RE, EMAIL_RE, int, optStr, str, type FormState } from "@/lib/forms
 import { MACHINES, SUBTEAMS, createInvite, isMachineLevel, normalizeSubteam, setMachineTags, setMentorSubteams, setTeams, type MachineTag } from "@/lib/members";
 import { removePhoto, savePhoto } from "@/lib/photos";
 import { appOrigin } from "@/lib/qr";
-import { isRoleChoice, roleFields, type RoleFields } from "@/lib/roles";
+import { INFO_FIELDS, isRoleChoice, roleFields, type RoleFields } from "@/lib/roles";
 import { readVisitTimes } from "@/lib/visits";
 
 async function inviteUrl(token: string) {
@@ -40,6 +40,13 @@ export async function createMember(_: FormState, fd: FormData): Promise<FormStat
   if (await emailTaken(email)) return { error: "Someone with that email already exists." };
   const subteam = normalizeSubteam(optStr(fd, "subteam"));
   if (subteam === undefined) return { error: "Pick a subteam from the list." };
+  if (me.role === "captain" && str(fd, "role") === "info") {
+    // A screen's account: a name, an email and a password, nothing about a person.
+    const { id } = await run("INSERT INTO users (name, email, role) VALUES (?, ?, 'info') RETURNING id", name, email);
+    const link = await inviteUrl(await createInvite(id));
+    revalidatePath("/", "layout");
+    return { message: `${name} was added as an Info center. Open this link on its screen to set a password and log in (valid for 14 days):`, link };
+  }
   const r = me.role === "captain" ? readRole(fd) : PLAIN_MEMBER;
   if (r.subteamLead && !subteam) return { error: LEAD_NEEDS_SUBTEAM };
   const id = await tx(async () => {
@@ -123,7 +130,9 @@ export async function updateMember(id: number, _: FormState, fd: FormData): Prom
   );
   if (!current) return { error: "Member not found." };
   const captain = me.role === "captain";
-  const r = captain ? readRole(fd) : { role: current.role, leadMentor: !!current.lead_mentor, subteamLead: !!current.subteam_lead };
+  // An Info center stays one, and nobody else becomes one: their attendance, rides and reminders would be left hanging.
+  if (current.role !== "info" && str(fd, "role") === "info") return { error: "Add an Info center as a new account, on the Add members page." };
+  const r = current.role === "info" ? INFO_FIELDS : captain ? readRole(fd) : { role: current.role, leadMentor: !!current.lead_mentor, subteamLead: !!current.subteam_lead };
   const active = str(fd, "active") !== "0";
   if (id === me.id && captain && (r.role !== "captain" || !active)) return { error: "You can't remove your own captain access." };
   if (id === me.id && !active) return { error: "You can't make yourself inactive." };

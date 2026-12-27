@@ -2,14 +2,14 @@ import type { ReactNode } from "react";
 import { logout } from "@/actions/auth";
 import { Nav } from "@/components/nav";
 import { RideCall } from "@/components/ride-call";
-import { requireUser } from "@/lib/auth";
+import { requireViewer } from "@/lib/auth";
 import { incomingCall } from "@/lib/ride-calls";
 import { getSettings } from "@/lib/settings";
 
 // Signed-in area. Each page also checks access itself, because layouts don't
 // re-render on every navigation.
 export default async function AppLayout({ children }: { children: ReactNode }) {
-  const user = await requireUser();
+  const user = await requireViewer();
   return (
     <div className="min-h-dvh pb-24 md:pb-0">
       <Nav
@@ -21,7 +21,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
         logout={logout}
       />
       <main className="mx-auto max-w-6xl px-4 py-5 sm:px-6 sm:py-8">{children}</main>
-      <RideCall initial={await incomingCall(user.id)} />
+      {user.role !== "info" && <RideCall initial={await incomingCall(user.id)} />}
     </div>
   );
 }

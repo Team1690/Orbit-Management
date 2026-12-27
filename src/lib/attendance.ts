@@ -64,8 +64,8 @@ export async function computeAttendance(meetings: Meeting[], memberIds?: number[
   const ids = meetings.map((m) => m.id);
 
   const members = memberIds?.length === 0 ? [] : memberIds
-    ? await all<Member>(`SELECT ${MEMBER_COLUMNS} FROM users WHERE active = 1 AND id IN (${inList(memberIds.length)})`, ...memberIds)
-    : await all<Member>(`SELECT ${MEMBER_COLUMNS} FROM users WHERE active = 1`);
+    ? await all<Member>(`SELECT ${MEMBER_COLUMNS} FROM users WHERE active = 1 AND role <> 'info' AND id IN (${inList(memberIds.length)})`, ...memberIds)
+    : await all<Member>(`SELECT ${MEMBER_COLUMNS} FROM users WHERE active = 1 AND role <> 'info'`);
   // A mentor's main subteams count like a student's subteam.
   const memberTeams = new Map(
     members.map((u) => [u.id, [...(u.teams ? u.teams.split("|") : []), ...(u.mentor_subteams ? u.mentor_subteams.split("|") : [])]]),

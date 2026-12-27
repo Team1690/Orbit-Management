@@ -372,8 +372,8 @@ export function plannedVisits(entries: PlanEntry[]): PlannedVisit[] {
 type Times = Pick<Meeting, "start_time" | "end_time">;
 /** Whether a visit (or plan entry) falls during a meeting on the same day. */
 export const visitDuring = (v: { start: string; end: string }, m: Times) => v.start < m.end_time && v.end > m.start_time;
-/** Whether it lasts until the meeting is over: "until close", or a leaving time at its end or later. */
-export const staysUntilClose = (v: { start: string; end: string }, m: Times) => visitDuring(v, m) && v.end >= m.end_time;
+/** Whether the mentor closes the meeting: only a visit marked "until close" counts, not a leaving time at its end or later. */
+export const staysUntilClose = (v: VisitTimes, m: Times) => visitDuring(v, m) && v.untilClose;
 
 export type MeetingMentors = {
   /** The mentors with a visit during the meeting, one entry each, by arrival. */
@@ -422,7 +422,7 @@ export async function visitsOfMentor(userId: number, meetings: Meeting[]) {
   return visits;
 }
 
-/** The weekly meetings among these that aren't over and where no mentor stays until close. Flagged red for captains and lead mentors. */
+/** The weekly meetings among these that aren't over and where no mentor stays until close. Flagged red for captains and lead mentors, and for mentors in the Calendar. */
 export async function withoutClosingMentor(meetings: Meeting[], now = new Date()) {
   const upcoming = meetings.filter((m) => isWeekly(m) && !m.cancelled && meetingWindow(m).end > now);
   const mentors = await meetingMentors(upcoming);

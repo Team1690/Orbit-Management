@@ -136,6 +136,8 @@ export async function updateMeeting(id: number, _: FormState, fd: FormData): Pro
   const oneOff = current.schedule_id === null;
   const v = oneOff ? readVolunteerRequest(fd, m.audience) : null;
   if (v && "error" in v) return { error: v.error };
+  // A weekly meeting for the whole team is everyone's already (isClosed): nothing to open, and no FYI about it.
+  const openToAll = !oneOff && m.audience === null ? !!current.open_to_all : m.openToAll;
   if (v) {
     await tx(async () => {
       await saveVolunteerSlots(id, v.slots);
@@ -158,7 +160,7 @@ export async function updateMeeting(id: number, _: FormState, fd: FormData): Pro
     m.end,
     m.mandatory,
     m.rsvp,
-    m.openToAll,
+    openToAll,
     oneOff && m.noCheckin,
     m.rides,
     m.notes,
@@ -177,7 +179,7 @@ export async function updateMeeting(id: number, _: FormState, fd: FormData): Pro
   // Volunteer slots added to a meeting that hasn't asked yet go out now.
   if (v?.slots.length) await sendVolunteerAsks().catch((err) => console.error("[orbit] volunteer requests failed", err));
   // A meeting just made open sends its FYI now.
-  if (m.openToAll) await sendOpenMeetingFyi().catch((err) => console.error("[orbit] open meeting FYI failed", err));
+  if (openToAll) await sendOpenMeetingFyi().catch((err) => console.error("[orbit] open meeting FYI failed", err));
   revalidatePath("/", "layout");
   return { message: "Saved." };
 }

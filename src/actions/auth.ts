@@ -24,7 +24,7 @@ export async function login(_: FormState, fd: FormData): Promise<FormState> {
     return { error: "Wrong email or password." };
   }
   await startSession(user.id);
-  redirect((await completePendingCheckin(user.id)) ?? homeFor(user));
+  redirect((await completePendingCheckin(user)) ?? homeFor(user));
 }
 
 export async function logout() {
@@ -79,7 +79,7 @@ export async function acceptInvite(token: string, _: FormState, fd: FormData): P
   await run("UPDATE users SET password_hash = ?, invite_hash = NULL, invite_expires_at = NULL WHERE id = ?", hashPassword(password), user.id);
   await run("DELETE FROM sessions WHERE user_id = ?", user.id);
   await startSession(user.id);
-  redirect((await completePendingCheckin(user.id)) ?? homeFor(user));
+  redirect((await completePendingCheckin(user)) ?? homeFor(user));
 }
 
 export async function changePassword(_: FormState, fd: FormData): Promise<FormState> {

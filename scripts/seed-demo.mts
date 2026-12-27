@@ -1,7 +1,7 @@
 // Builds the demo database (data/demo-pglite) with fake members, five weeks of meetings, check-ins and RSVPs.
 // Run: npm run seed:demo   (then npm run dev:demo)
-// Log in as captain@demo.orbit, member@demo.orbit, lead@demo.orbit (a subteam lead), mentor@demo.orbit or
-// leadmentor@demo.orbit, password "demo1234".
+// Log in as captain@demo.orbit, member@demo.orbit, lead@demo.orbit (a subteam lead), mentor@demo.orbit,
+// leadmentor@demo.orbit or info@demo.orbit (the Info center), password "demo1234".
 // Always writes the local demo database, never the one in DATABASE_URL.
 import fs from "node:fs";
 import path from "node:path";
@@ -137,9 +137,14 @@ await db.transaction(async (q) => {
     mentorIds.push(await insertMentor(name, email, pw, subteam, `05${Math.floor(rand() * 10)}-${String(Math.floor(rand() * 9_000_000) + 1_000_000)}`, 2020, createdAt));
   }
 
-  // Mentors can be in several subteams: Ronit also mentors Applications.
+  // Mentors can be in several subteams: Ronit also mentors Applications, and the Strategy team.
   await q.query("INSERT INTO mentor_subteams (user_id, subteam) SELECT id, subteam FROM users WHERE role = 'mentor' AND subteam IS NOT NULL");
   await q.query("INSERT INTO mentor_subteams (user_id, subteam) SELECT id, 'Applications' FROM users WHERE email = 'mentor@demo.orbit'");
+  await q.query("INSERT INTO mentor_subteams (user_id, subteam) SELECT id, 'Applications' FROM users WHERE email = 'michal.mentor@demo.orbit'");
+  await q.query("INSERT INTO member_teams (user_id, team) SELECT id, 'Strategy' FROM users WHERE email = 'mentor@demo.orbit'");
+
+  // The screen at the entrance: check-in code, open meetings and rides, to look at only.
+  await q.query("INSERT INTO users (name, email, password_hash, role, created_at) VALUES ('Info center', 'info@demo.orbit', $1, 'info', $2)", [pw, createdAt]);
 
   // Yossi is a lead mentor: the captains' Dashboard, Members and Hours, without Settings or Meetings.
   await q.query("UPDATE users SET lead_mentor = 1 WHERE email = 'leadmentor@demo.orbit'");
@@ -319,4 +324,4 @@ await db.transaction(async (q) => {
 
 await db.close();
 console.log(`Demo database written to ${dir} with ${memberCount} members.`);
-console.log('Log in as captain@demo.orbit, member@demo.orbit, lead@demo.orbit, mentor@demo.orbit or leadmentor@demo.orbit with password "demo1234".');
+console.log('Log in as captain@demo.orbit, member@demo.orbit, lead@demo.orbit, mentor@demo.orbit, leadmentor@demo.orbit or info@demo.orbit with password "demo1234".');

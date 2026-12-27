@@ -1,8 +1,9 @@
 import { leadCheckOut } from "@/actions/presence";
 import { computeAttendance, summaryFor, totalsFrom, type AttendanceEntry } from "@/lib/attendance";
 import { fmtTime, pct } from "@/lib/format";
+import { meetingAccess } from "@/lib/meeting-access";
 import { meetingWindow, meetingsBetween, type Meeting } from "@/lib/meetings";
-import { listStudents } from "@/lib/members";
+import { listStudents, onTeam } from "@/lib/members";
 import { currentPeriod, today } from "@/lib/periods";
 import { getSettings } from "@/lib/settings";
 import { addDays } from "@/lib/timeutil";
@@ -15,18 +16,20 @@ import { PersonAvatar } from "./person-avatar";
 import { SubteamNextMeeting } from "./subteam-next-meeting";
 import { Card, Empty } from "./ui";
 
-// One subteam on the My subteam page: who's at school, who is coming to the next meeting, who is flagged
+// One team on the My subteam page (a main subteam, or an extra team like Strategy): who's at school, who is coming to the next meeting, who is flagged
 // (the captains' thresholds from Settings) and each member's attendance. Tapping a name opens their profile.
 
 const HISTORY = 8;
 
-export async function SubteamSection({ subteam }: { subteam: string }) {
+export async function SubteamSection({ team: name, viewerId }: { team: string; viewerId: number }) {
   const t = today();
   const now = new Date();
   const monthStart = addDays(t, -29);
   const [period, settings, students] = await Promise.all([currentPeriod(), getSettings(), listStudents()]);
-  const team = students.filter((s) => s.subteam === subteam);
-  const here = (await presentNow()).filter((p) => p.role !== "mentor" && p.subteam === subteam);
+  const team = students.filter((s) => onTeam(s, name));
+  const teamIds = new Set(team.map((s) => s.id));
+  const here = (await presentNow()).filter((p) => teamIds.has(p.user_id));
+  const { me, sees } = await meetingAccess(viewerId);
   const from = period.startDate < monthStart ? period.startDate : monthStart;
 
   // One attendance lookup for everything finished: the season's totals, the last 30 days' flags and the history.
@@ -40,10 +43,10 @@ export async function SubteamSection({ subteam }: { subteam: string }) {
   const season = totalsFrom(rows((d) => d >= period.startDate && d <= period.endDate));
   const month = totalsFrom(rows((d) => d >= monthStart));
 
-  /** The member's latest meetings this season, newest first; optional meetings only when they came. */
+  /** The member's latest meetings this season, newest first; optional meetings only when they came. Mentors don't get the names of closed meetings they weren't invited to. */
   const history = (id: number) =>
     finished
-      .filter((m) => m.date >= period.startDate)
+      .filter((m) => m.date >= period.startDate && (me?.role !== "mentor" || sees(m)))
       .map((m) => ({ m, e: attendance.get(m.id)?.get(id) }))
       .filter((h): h is { m: Meeting; e: AttendanceEntry } => !!h.e && h.e.status !== "not_required")
       .reverse()
@@ -64,7 +67,7 @@ export async function SubteamSection({ subteam }: { subteam: string }) {
     <div className="space-y-4">
       <Card title={`At school now (${here.length})`}>
         {here.length === 0 ? (
-          <Empty>Nobody from {subteam} is checked in.</Empty>
+          <Empty>Nobody from {name} is checked in.</Empty>
         ) : (
           <>
             <p className="mb-2 text-xs text-slate-500">Members ask to be excused: tap OK to let them go. Check out anyone who leaves without asking.</p>
@@ -97,7 +100,7 @@ export async function SubteamSection({ subteam }: { subteam: string }) {
         )}
       </Card>
 
-      <SubteamNextMeeting subteam={subteam} popups />
+      <SubteamNextMeeting team={name} viewerId={viewerId} popups />
 
       {flagged.length > 0 && (
         <Card title="Needs attention">
@@ -119,7 +122,7 @@ export async function SubteamSection({ subteam }: { subteam: string }) {
 
       <Card title={`Attendance · ${period.label}`} pad={false}>
         {team.length === 0 ? (
-          <Empty>No active members on {subteam}.</Empty>
+          <Empty>No active members on {name}.</Empty>
         ) : (
           <ul className="divide-y divide-slate-100">
             {team.map((s) => {

@@ -59,6 +59,7 @@ export default async function NewMemberPage() {
                   <option value="captain">Captain</option>
                   <option value="mentor">Mentor</option>
                   <option value="lead_mentor">Lead mentor (Dashboard, Members and Hours, like a captain)</option>
+                  <option value="info">Info center (a screen: check-in code, open meetings and rides, view only)</option>
                 </select>
               </Field>
             ) : (

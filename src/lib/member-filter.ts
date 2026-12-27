@@ -33,6 +33,8 @@ export function readMemberFilter(sp: Params): MemberFilter {
 
 /** Whether a member passes the filter; `here` holds who is at school now. */
 export function matchesFilter(m: Member, f: MemberFilter, here: Set<number>) {
+  // Info center accounts aren't people: only their own filter lists them.
+  if ((f.filter === "info") !== (m.role === "info")) return false;
   if (f.filter === "inactive" && m.active) return false;
   if (f.filter === "captains" && m.role !== "captain") return false;
   if (f.filter === "students" && m.role === "mentor") return false;

@@ -308,7 +308,7 @@ export async function updateMentorVisit(changeId: number, _: FormState, fd: Form
     changeId,
     me.id,
   );
-  if (before.date !== date || before.start_time !== times.start || before.end_time !== times.end) {
+  if (before.date !== date || before.start_time !== times.start || before.end_time !== times.end || !!before.until_close !== times.untilClose) {
     await notifyMentorScheduleChange(
       me,
       "moved a visit to",

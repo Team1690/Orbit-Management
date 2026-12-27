@@ -27,7 +27,7 @@ export async function sendOpenMeetingFyi(now = new Date()) {
       const volunteers = (await volunteersFor([m.id])).get(m.id) ?? [];
       for (const s of askable(m, await listMembers(), slots, volunteers, await openSpots(m.id, slots, volunteers))) asked.add(s.id);
     }
-    const everyone = (await all<{ id: number }>("SELECT id FROM users WHERE active = 1")).map((u) => u.id);
+    const everyone = (await all<{ id: number }>("SELECT id FROM users WHERE active = 1 AND role <> 'info'")).map((u) => u.id);
     const loud = m.rsvp ? [] : everyone.filter((id) => expected.has(id));
     const quiet = everyone.filter((id) => !expected.has(id) && !asked.has(id));
 

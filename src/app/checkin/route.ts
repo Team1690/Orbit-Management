@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { getUser, secureCookies } from "@/lib/auth";
+import { getUser, homeFor, secureCookies } from "@/lib/auth";
 import { PENDING_COOKIE, appOrigin, pendingCheckinToken, verifyQrCode } from "@/lib/qr";
 import { checkIn } from "@/lib/visits";
 
@@ -10,9 +10,12 @@ export async function GET(request: NextRequest) {
   const code = request.nextUrl.searchParams.get("c") ?? "";
   const go = (path: string) => NextResponse.redirect(new URL(path, appOrigin(request.headers)), 303);
 
+  const user = await getUser();
+  // The Info center shows the code; it never checks in.
+  if (user?.role === "info") return go(homeFor(user));
+
   if (!(await verifyQrCode(code))) return go("/?ci=expired");
 
-  const user = await getUser();
   if (user) {
     const { already } = await checkIn(user.id, "qr");
     return go(already ? "/?ci=already" : "/?ci=ok");

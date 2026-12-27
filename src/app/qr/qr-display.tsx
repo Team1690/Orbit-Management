@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { OrbitLogo } from "@/components/icons";
 
 type QrData = { svg: string; url: string; msUntilNext: number; present: number };
@@ -10,12 +10,16 @@ export function QrDisplay({
   teamName,
   meetingLabel,
   rotateMin,
+  embedded = false,
 }: {
   displayKey?: string;
   teamName: string;
   meetingLabel: string | null;
   rotateMin: number;
+  /** Inside the app's frame (the Info center's page) instead of a page of its own. */
+  embedded?: boolean;
 }) {
+  const frame = useRef<HTMLElement>(null);
   const [data, setData] = useState<QrData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [deadline, setDeadline] = useState(0);
@@ -54,8 +58,14 @@ export function QrDisplay({
   const host = data ? new URL(data.url).hostname : "";
   const unreachable = host === "localhost" || host === "127.0.0.1" || host === "[::1]";
 
+  const Frame = embedded ? "section" : "main";
   return (
-    <main className="force-light flex min-h-dvh flex-col items-center justify-center gap-4 bg-gradient-to-b from-brand-900 to-brand-700 p-6 text-white">
+    <Frame
+      ref={frame}
+      className={`force-light flex flex-col items-center justify-center gap-4 bg-gradient-to-b from-brand-900 to-brand-700 p-6 text-white ${
+        embedded ? "relative min-h-[calc(100dvh-10rem)] rounded-2xl pb-16 [&:fullscreen]:rounded-none" : "min-h-dvh"
+      }`}
+    >
       <div className="flex items-center gap-3">
         <OrbitLogo width={44} height={44} />
         <span className="text-2xl font-bold tracking-tight">{teamName}</span>
@@ -92,11 +102,11 @@ export function QrDisplay({
 
       <button
         type="button"
-        className="fixed right-4 bottom-4 rounded-lg bg-white/10 px-3 py-2 text-xs font-medium text-white hover:bg-white/20"
-        onClick={() => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen())}
+        className={`${embedded ? "absolute" : "fixed"} right-4 bottom-4 rounded-lg bg-white/10 px-3 py-2 text-xs font-medium text-white hover:bg-white/20`}
+        onClick={() => (document.fullscreenElement ? document.exitFullscreen() : (embedded ? frame.current : document.documentElement)?.requestFullscreen?.())}
       >
         Full screen
       </button>
-    </main>
+    </Frame>
   );
 }

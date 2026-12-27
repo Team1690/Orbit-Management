@@ -556,6 +556,12 @@ const MIGRATIONS: string[] = [
   CREATE UNIQUE INDEX signups_email ON signups (lower(email));
   ALTER TABLE signups ENABLE ROW LEVEL SECURITY;
   `,
+
+  // 26: the Info center, an account for a screen that only looks: check-in code, open meetings and rides (auth.ts).
+  `
+  ALTER TABLE users DROP CONSTRAINT users_role_check;
+  ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN ('member', 'captain', 'mentor', 'info'));
+  `,
 ];
 
 /** Lock id shared by every app instance, so only one of them migrates at a time. */

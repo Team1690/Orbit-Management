@@ -7,10 +7,48 @@ import { Card, Field, PageHeader } from "@/components/ui";
 import { PhotoEditor } from "@/components/photo-editor";
 import { requireStaff } from "@/lib/auth";
 import { MachineTagFields, SubjectInputs, SubteamCheckboxes, SubteamSelect, TeamCheckboxes } from "@/components/member-fields";
-import { GRADES, SHIRT_SIZES, getMember, roleChoice, roleLabel } from "@/lib/members";
+import { GRADES, SHIRT_SIZES, getMember, roleChoice, roleLabel, type Member } from "@/lib/members";
 import { photoUrl } from "@/lib/photos";
 
 export const metadata: Metadata = { title: "Edit member" };
+
+/** An Info center has a name, a login and nothing else. */
+function EditInfoAccount({ member: m }: { member: Member }) {
+  return (
+    <div className="mx-auto max-w-2xl">
+      <PageHeader
+        title={`Edit ${m.name}`}
+        actions={
+          <Link href={`/members/${m.id}`} className="btn btn-secondary">
+            Cancel
+          </Link>
+        }
+      />
+      <Card>
+        <ActionForm action={updateMember.bind(null, m.id)} className="grid gap-4 sm:grid-cols-2">
+          <Field label="Name">
+            <input name="name" defaultValue={m.name} required className="input" />
+          </Field>
+          <Field label="Email" hint="Used to log in.">
+            <input name="email" type="email" defaultValue={m.email} required className="input" />
+          </Field>
+          <Field label="Role">
+            <input readOnly value={roleLabel(m)} className="input bg-slate-50 text-slate-600" />
+          </Field>
+          <Field label="Status" hint="An inactive Info center can't log in.">
+            <select name="active" defaultValue={m.active ? "1" : "0"} className="input">
+              <option value="1">Active</option>
+              <option value="0">Inactive</option>
+            </select>
+          </Field>
+          <div className="sm:col-span-2">
+            <SubmitButton pendingText="Saving…">Save changes</SubmitButton>
+          </div>
+        </ActionForm>
+      </Card>
+    </div>
+  );
+}
 
 export default async function EditMemberPage({ params }: PageProps<"/members/[id]/edit">) {
   const me = await requireStaff();
@@ -19,6 +57,7 @@ export default async function EditMemberPage({ params }: PageProps<"/members/[id
   const id = Number((await params).id);
   const m = await getMember(id);
   if (!m) notFound();
+  if (m.role === "info") return <EditInfoAccount member={m} />;
 
   return (
     <div className="mx-auto max-w-3xl">

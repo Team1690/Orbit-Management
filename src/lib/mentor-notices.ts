@@ -1,7 +1,9 @@
 import { addDays, localParts, zonedToUtc } from "./timeutil";
 import { all, run } from "./db";
 import { relativeDay } from "./format";
+import { canSee } from "./meeting-access";
 import { meetingsBetween } from "./meetings";
+import { getMember } from "./members";
 import { mentorPlan, plannedVisits, visitDuring, visitTimes } from "./mentors";
 import { pushToUsers } from "./push";
 import { getSettings } from "./settings";
@@ -66,7 +68,9 @@ export async function sendMentorVisitReminders(now = new Date()) {
       if (claimed.changes === 0) continue;
       // Already here (came early): nothing to remind.
       if ((await all("SELECT 1 FROM visits WHERE user_id = ? AND check_out IS NULL", e.mentorId)).length) continue;
-      const during = meetings.find((m) => m.date === day.date && visitDuring(e, m));
+      // Not the name of a closed meeting they aren't invited to.
+      const mentor = await getMember(e.mentorId);
+      const during = meetings.find((m) => m.date === day.date && visitDuring(e, m) && !!mentor && canSee(m, mentor));
       const sent = await pushToUsers([e.mentorId], {
         title: `${relativeDay(day.date)} at ${e.start}: you're coming in`,
         body: `${visitTimes(e)}${during ? `, ${during.title}` : ""}${e.note ? ` · ${e.note}` : ""}. Can't make it? Say so in the Calendar so the team knows.`,

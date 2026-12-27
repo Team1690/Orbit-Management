@@ -14,7 +14,7 @@ import { audienceLabel, parseAudience } from "@/lib/audience";
 import { requireStaff } from "@/lib/auth";
 import { fmtDate, fmtDateTime, fmtTime, minutesLate } from "@/lib/format";
 import { LATE_BY_OPTIONS, lateByLabel } from "@/lib/late-by";
-import { getMeeting, isWeekly, meetingWindow } from "@/lib/meetings";
+import { getMeeting, isClosed, isWeekly, meetingWindow } from "@/lib/meetings";
 import { matchesFilter, param, rank, readMemberFilter } from "@/lib/member-filter";
 import { GRADES, SUBTEAMS, listMembers } from "@/lib/members";
 import { mentorPlan, visitTimes, withoutClosingMentor } from "@/lib/mentors";
@@ -447,7 +447,7 @@ export default async function MeetingPage({ params, searchParams }: PageProps<"/
               </label>
               )}
               <label className="col-span-2 flex items-start gap-2 text-sm">
-                <input type="checkbox" name="closed" defaultChecked={!meeting.open_to_all} className="mt-0.5 size-4" />
+                <input type="checkbox" name="closed" defaultChecked={isClosed(meeting)} className="mt-0.5 size-4" />
                 <span>
                   Closed meeting
                   <span className="block text-xs text-slate-500">Only the people invited see it. Unticked (the default), everyone sees it on their home screen and gets an FYI notification, quiet for those not invited.</span>

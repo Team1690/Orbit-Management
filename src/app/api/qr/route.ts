@@ -1,16 +1,16 @@
 import QRCode from "qrcode";
 import { NextResponse, type NextRequest } from "next/server";
-import { getUser, isStaff } from "@/lib/auth";
+import { getUser, showsCode } from "@/lib/auth";
 import { one } from "@/lib/db";
 import { appOrigin, currentQrCode } from "@/lib/qr";
 import { getSettings } from "@/lib/settings";
 
-// The current check-in QR code as SVG, for the display page. Captains only, or a screen
-// that has the display key.
+// The current check-in QR code as SVG, for the display page. Captains, lead mentors and the Info center only,
+// or a screen that has the display key.
 export async function GET(request: NextRequest) {
   const key = request.nextUrl.searchParams.get("k");
   const user = await getUser();
-  if (!isStaff(user) && (!key || key !== (await getSettings()).display_key)) {
+  if (!showsCode(user) && (!key || key !== (await getSettings()).display_key)) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
   const { code, msUntilNext } = await currentQrCode();

@@ -15,7 +15,7 @@ import { WEEKDAY_NAMES, meetingWindow, meetingsBetween } from "@/lib/meetings";
 import { mentorRecords, recordTotals, periodTotals } from "@/lib/mentor-attendance";
 import { MEETING_CANCELLED, mentorPeriods, mentorPlan, mentorSlots, periodDaysLabel, rowTimes } from "@/lib/mentors";
 import { MachineBadges, subjectsText } from "@/components/member-fields";
-import { getMember, notesFor, hasRoleBadge, machineTagLabel, roleLabel } from "@/lib/members";
+import { getMember, notesFor, hasRoleBadge, machineTagLabel, roleLabel, type Member } from "@/lib/members";
 import { currentPeriod, listSeasons, seasonPeriod, thisWeek, today } from "@/lib/periods";
 import { tz } from "@/lib/settings";
 import { localParts } from "@/lib/timeutil";
@@ -47,6 +47,53 @@ function Detail({ label, value }: { label: string; value: string | number | null
   );
 }
 
+/** Whether they can log in, and a link to set a (new) password. */
+function LoginCard({ member: m }: { member: Member }) {
+  return (
+    <Card title="Login">
+      <p className="mb-3 text-sm text-slate-600">
+        {m.has_password ? "Has set a password." : "Hasn't set a password yet."}
+        {m.invite_expires_at && new Date(m.invite_expires_at) > new Date() && ` A link is active until ${fmtDate(m.invite_expires_at.slice(0, 10))}.`}
+      </p>
+      <ActionForm action={makeInviteLink.bind(null, m.id)}>
+        <SubmitButton className="btn btn-secondary btn-sm">{m.has_password ? "Create password reset link" : "Create invite link"}</SubmitButton>
+      </ActionForm>
+    </Card>
+  );
+}
+
+/** An Info center's page: it's a screen's account, so there's no attendance, hours or notes. */
+function InfoAccount({ member: m }: { member: Member }) {
+  return (
+    <div className="mx-auto max-w-2xl">
+      <PageHeader
+        title={m.name}
+        subtitle={
+          <span className="mt-1 flex flex-wrap items-center gap-1.5">
+            <Badge>{roleLabel(m)}</Badge>
+            {!m.active && <Badge tone="red">Inactive</Badge>}
+          </span>
+        }
+        actions={
+          <Link href={`/members/${m.id}/edit`} className="btn btn-primary">
+            Edit
+          </Link>
+        }
+      />
+      <div className="space-y-5">
+        <Card>
+          <p className="text-sm text-slate-600">
+            A screen&apos;s account, not a person. It shows the check-in code, the open meetings with the mentors who are coming, and the rides, and can&apos;t
+            change anything. It isn&apos;t counted in attendance or hours, and gets no notifications.
+          </p>
+          <p className="mt-2 text-sm text-slate-600">Logs in with {m.email}.</p>
+        </Card>
+        <LoginCard member={m} />
+      </div>
+    </div>
+  );
+}
+
 export default async function MemberPage({ params }: PageProps<"/members/[id]">) {
   const me = await requireStaff();
   /** Settings is captain-only, so lead mentors get plain text there. */
@@ -54,6 +101,7 @@ export default async function MemberPage({ params }: PageProps<"/members/[id]">)
   const id = Number((await params).id);
   const m = await getMember(id);
   if (!m) notFound();
+  if (m.role === "info") return <InfoAccount member={m} />;
 
   const zone = tz();
   const t = today();
@@ -397,15 +445,7 @@ export default async function MemberPage({ params }: PageProps<"/members/[id]">)
             )}
           </Card>
 
-          <Card title="Login">
-            <p className="mb-3 text-sm text-slate-600">
-              {m.has_password ? "Has set a password." : "Hasn't set a password yet."}
-              {m.invite_expires_at && new Date(m.invite_expires_at) > new Date() && ` A link is active until ${fmtDate(m.invite_expires_at.slice(0, 10))}.`}
-            </p>
-            <ActionForm action={makeInviteLink.bind(null, id)}>
-              <SubmitButton className="btn btn-secondary btn-sm">{m.has_password ? "Create password reset link" : "Create invite link"}</SubmitButton>
-            </ActionForm>
-          </Card>
+          <LoginCard member={m} />
         </div>
       </div>
     </div>

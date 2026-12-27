@@ -6,5 +6,6 @@ import { incomingCall } from "@/lib/ride-calls";
 export async function GET() {
   const user = await getUser();
   if (!user) return NextResponse.json({ call: null, watch: false }, { status: 401 });
+  if (user.role === "info") return NextResponse.json({ call: null, watch: false });
   return NextResponse.json(await incomingCall(user.id), { headers: { "Cache-Control": "no-store" } });
 }

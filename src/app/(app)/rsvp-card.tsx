@@ -2,6 +2,7 @@
 
 import { useActionState, useState } from "react";
 import { respondRsvp } from "@/actions/rsvp";
+import { keepValues } from "@/components/client";
 import { CheckIcon, ClockIcon, XIcon } from "@/components/icons";
 import { LATE_BY_OPTIONS, lateByLabel } from "@/lib/late-by";
 
@@ -68,7 +69,7 @@ export function RsvpCard({
           Answers for this meeting are closed. Ask a captain to change yours.
         </p>
       ) : (
-      <form action={action} className="mt-3">
+      <form ref={keepValues} data-keep={state?.error ? "" : undefined} action={action} className="mt-3">
         <input type="hidden" name="meeting_id" value={meetingId} />
         {closed && <p className="mb-2 text-xs text-slate-500">Answers are closed, but you can still switch between Coming and Late until the meeting starts.</p>}
         <div className={`grid gap-2 ${closed ? "grid-cols-2" : "grid-cols-3"}`}>
