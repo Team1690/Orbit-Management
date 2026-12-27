@@ -19,6 +19,7 @@ import { matchesFilter, param, rank, readMemberFilter } from "@/lib/member-filte
 import { GRADES, SUBTEAMS, listMembers } from "@/lib/members";
 import { mentorPlan, visitTimes, withoutClosingMentor } from "@/lib/mentors";
 import { today } from "@/lib/periods";
+import { seasonWeekOn } from "@/lib/season-weeks";
 import { getSettings, tz } from "@/lib/settings";
 import { TimeInput } from "@/components/time-input";
 import { VolunteerFields } from "@/components/volunteer-fields";
@@ -117,6 +118,8 @@ export default async function MeetingPage({ params, searchParams }: PageProps<"/
   const open = await openSpots(id, slots, volunteers);
   const volunteerIds = new Set(volunteers.map((v) => v.user_id));
   const oneOff = !weekly;
+  /** The season week that names this meeting, if any. */
+  const week = weekly && !meeting.cancelled ? await seasonWeekOn(meeting.date) : undefined;
 
   const count = (pred: (e: AttendanceEntry) => boolean) => rows.filter(([, e]) => pred(e)).length;
   const chips = started
@@ -414,8 +417,18 @@ export default async function MeetingPage({ params, searchParams }: PageProps<"/
         <Reveal label="Edit meeting details">
           <Card title="Edit meeting" className="w-full max-w-xl">
             <ActionForm keep action={updateMeeting.bind(null, id)} className="grid grid-cols-2 gap-3">
-              <Field label="Title" className="col-span-2">
-                <input name="title" defaultValue={meeting.title} required className="input" />
+              <input type="hidden" name="title_was" value={meeting.title} />
+              <Field
+                label="Title"
+                className="col-span-2"
+                hint={
+                  week &&
+                  (meeting.own_title
+                    ? `Renamed by hand. Empty it to name the meeting after ${week.name} again.`
+                    : `Named after ${week.name}, in the Calendar. Type another title to use that one instead.`)
+                }
+              >
+                <input name="title" defaultValue={meeting.title} required={!week} className="input" />
               </Field>
               <Field label="Date" className="col-span-2">
                 <input name="date" type="date" defaultValue={meeting.date} required className="input" />

@@ -7,10 +7,11 @@ import { one, run, tx } from "@/lib/db";
 import { DATE_RE, TIME_RE, bool, int, optStr, str, type FormState } from "@/lib/forms";
 import { LATE_BY_OPTIONS } from "@/lib/late-by";
 import { readAudience } from "@/lib/audience";
-import { ensureScheduledMeetings, getMeeting, setRsvp, type RsvpResponse } from "@/lib/meetings";
+import { ensureScheduledMeetings, getMeeting, setRsvp, type Meeting, type RsvpResponse } from "@/lib/meetings";
 import { EXTRA_TEAMS, SUBTEAMS } from "@/lib/members";
 import { today } from "@/lib/periods";
 import { sendRsvpNotifications } from "@/lib/rsvp-reminders";
+import { nameWeekMeetings } from "@/lib/season-weeks";
 import { MENTOR_SLOT, sendVolunteerAsks } from "@/lib/volunteers";
 import { sendOpenMeetingFyi } from "@/lib/open-meetings";
 import { applyAbsencesToNewMeetings } from "@/lib/absences";
@@ -126,6 +127,19 @@ export async function createMeeting(_: FormState, fd: FormData): Promise<FormSta
   redirect(`/meetings/${id}`);
 }
 
+/**
+ * A weekly meeting's title after its form was saved. In a season week, a title typed by hand stays, and an
+ * emptied one goes back to the week's name (nameWeekMeetings does the rest). The form says what the title was,
+ * since the week can have renumbered the meeting while it was open.
+ */
+async function weeklyTitle(current: Meeting, fd: FormData) {
+  const typed = str(fd, "title");
+  if (typed === str(fd, "title_was") || typed === current.title) return { title: current.title, base: current.base_title, own: !!current.own_title };
+  if (typed) return { title: typed, base: null, own: true };
+  const rule = await one<{ title: string }>("SELECT title FROM schedule WHERE id = ?", current.schedule_id);
+  return { title: current.base_title ?? rule?.title ?? "Team meeting", base: null, own: false };
+}
+
 export async function updateMeeting(id: number, _: FormState, fd: FormData): Promise<FormState> {
   await requireStaff();
   const m = readMeeting(fd);
@@ -138,6 +152,9 @@ export async function updateMeeting(id: number, _: FormState, fd: FormData): Pro
   if (v && "error" in v) return { error: v.error };
   // A weekly meeting for the whole team is everyone's already (isClosed): nothing to open, and no FYI about it.
   const openToAll = !oneOff && m.audience === null ? !!current.open_to_all : m.openToAll;
+  // A meeting whose weekly slot was deleted still counts in its season week.
+  const weekNames = !oneOff || current.base_title !== null;
+  const named = weekNames ? await weeklyTitle(current, fd) : { title: m.title, base: null, own: false };
   if (v) {
     await tx(async () => {
       await saveVolunteerSlots(id, v.slots);
@@ -145,7 +162,7 @@ export async function updateMeeting(id: number, _: FormState, fd: FormData): Pro
     });
   }
   await run(
-    `UPDATE meetings SET title = ?, date = ?, start_time = ?, end_time = ?, mandatory = ?, rsvp = ?, open_to_all = ?, no_checkin = ?, rides = ?, notes = ?, audience = ?,
+    `UPDATE meetings SET title = ?, base_title = ?, own_title = ?, date = ?, start_time = ?, end_time = ?, mandatory = ?, rsvp = ?, open_to_all = ?, no_checkin = ?, rides = ?, notes = ?, audience = ?,
        -- A moved meeting checks again who has no ride.
        rides_alert_at = CASE WHEN date <> ? OR end_time <> ? THEN NULL ELSE rides_alert_at END,
        -- …and whether a mentor stays until it closes.
@@ -154,7 +171,9 @@ export async function updateMeeting(id: number, _: FormState, fd: FormData): Pro
        reminder_sent_at = CASE WHEN reminder_hours IS DISTINCT FROM ?::int OR date <> ? OR start_time <> ? THEN NULL ELSE reminder_sent_at END,
        reminder_hours = ?
      WHERE id = ?`,
-    m.title,
+    named.title,
+    named.base,
+    named.own,
     m.date,
     m.start,
     m.end,
@@ -176,6 +195,7 @@ export async function updateMeeting(id: number, _: FormState, fd: FormData): Pro
     m.reminderHours,
     id,
   );
+  if (weekNames) await nameWeekMeetings();
   // Volunteer slots added to a meeting that hasn't asked yet go out now.
   if (v?.slots.length) await sendVolunteerAsks().catch((err) => console.error("[orbit] volunteer requests failed", err));
   // A meeting just made open sends its FYI now.
@@ -187,12 +207,14 @@ export async function updateMeeting(id: number, _: FormState, fd: FormData): Pro
 export async function setCancelled(fd: FormData) {
   await requireStaff();
   await run("UPDATE meetings SET cancelled = ? WHERE id = ?", fd.get("cancelled") === "1", Number(fd.get("id")));
+  await nameWeekMeetings();
   revalidatePath("/", "layout");
 }
 
 export async function deleteMeeting(fd: FormData) {
   await requireStaff();
   await run("DELETE FROM meetings WHERE id = ?", Number(fd.get("id")));
+  await nameWeekMeetings();
   revalidatePath("/", "layout");
   redirect("/meetings");
 }
@@ -318,5 +340,6 @@ export async function deleteScheduleRule(fd: FormData) {
     );
     await run("DELETE FROM schedule WHERE id = ?", id);
   });
+  await nameWeekMeetings();
   revalidatePath("/", "layout");
 }

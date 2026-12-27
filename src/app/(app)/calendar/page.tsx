@@ -14,6 +14,12 @@ import {
   PlusIcon,
 } from "@/components/icons";
 import { PersonAvatar } from "@/components/person-avatar";
+import {
+  SeasonWeekBanner,
+  SeasonWeekBars,
+  SeasonWeeksCard,
+  inWeek,
+} from "@/components/season-weeks";
 import { Badge, Card, Empty, RsvpBadge } from "@/components/ui";
 import { audienceLabel, parseAudience } from "@/lib/audience";
 import { requireViewer } from "@/lib/auth";
@@ -37,6 +43,7 @@ import {
   type PlanEntry,
 } from "@/lib/mentors";
 import { today } from "@/lib/periods";
+import { seasonWeeksBetween } from "@/lib/season-weeks";
 import { addDays, weekdayOf } from "@/lib/timeutil";
 
 export const metadata: Metadata = { title: "Calendar" };
@@ -53,6 +60,8 @@ export const metadata: Metadata = { title: "Calendar" };
 // Mentors mark their visits to weekly meetings here: the day view has the form on each one. Captains, lead
 // mentors and mentors see the weekly meetings where no mentor is marked "until close" in red.
 // The Info center only looks: the meetings that aren't closed, and every mentor who's coming.
+// Season weeks ("Prototype week") are a bar across their days for everyone; captains and lead mentors add them
+// in the card below the calendar (season-weeks.tsx).
 
 type Away = {
   id: number;
@@ -78,6 +87,29 @@ const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 /** Meetings listed in a month-view day before "+N more". */
 const MONTH_CELL_MAX = 3;
+/** The week view's columns on wide screens, placed by hand so a season week's bar can lie over them. */
+const WEEK_COLUMNS = [
+  "md:col-start-1",
+  "md:col-start-2",
+  "md:col-start-3",
+  "md:col-start-4",
+  "md:col-start-5",
+  "md:col-start-6",
+  "md:col-start-7",
+];
+/** The end of the dates shown in the list of season weeks: every one to come. */
+const FAR = "9999-12-31";
+
+/** A meeting's title in a month cell. One named after its season week is cut before its number, not after. */
+function ChipTitle({ m }: { m: Meeting }) {
+  const cut = m.base_title === null ? m.title.length : m.title.lastIndexOf(" ");
+  return (
+    <span className="hidden min-w-0 gap-[0.25em] sm:flex" dir="auto">
+      <span className="truncate">{m.title.slice(0, cut)}</span>
+      {cut < m.title.length && <span>{m.title.slice(cut + 1)}</span>}
+    </span>
+  );
+}
 
 const startOfWeek = (date: string) => addDays(date, -weekdayOf(date));
 
@@ -145,8 +177,23 @@ export default async function CalendarPage({
     title = monthTitle(first);
   }
 
-  const [{ me, volunteered, seesAll, invited, sees }, inRange] =
-    await Promise.all([meetingAccess(user.id), meetingsBetween(from, to)]);
+  const [{ me, volunteered, seesAll, invited, sees }, inRange, allWeeks] =
+    await Promise.all([
+      meetingAccess(user.id),
+      meetingsBetween(from, to),
+      seasonWeeksBetween(from < t ? from : t, FAR),
+    ]);
+  const seasonWeeks = allWeeks.filter(
+    (w) => w.start_date <= to && w.end_date >= from,
+  );
+  // The form for a new one starts with the week on screen, or the first one after it without a name.
+  let suggest =
+    view === "month" && date.slice(0, 7) !== t.slice(0, 7)
+      ? startOfWeek(addDays(monthStart(date), 6))
+      : startOfWeek(date);
+  for (const w of allWeeks)
+    if (w.start_date <= addDays(suggest, 6) && w.end_date >= suggest)
+      suggest = startOfWeek(addDays(w.end_date, 7));
   const mentor = user.role === "mentor";
   const info = user.role === "info";
   const days = Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000) + 1;
@@ -272,6 +319,15 @@ export default async function CalendarPage({
           <h1 className="mr-auto text-xl font-bold tracking-tight sm:text-2xl">
             {title}
           </h1>
+          {view !== "day" && seesAll && (
+            <Link
+              href={`${href(view, date)}#season-weeks`}
+              className="btn btn-secondary btn-sm max-sm:hidden"
+              title="Give a week a name, like Prototype week"
+            >
+              <PlusIcon width={16} height={16} /> Season week
+            </Link>
+          )}
           {view === "day" && seesAll && (
             <Link
               href={addMeetingHref(date)}
@@ -322,6 +378,11 @@ export default async function CalendarPage({
                 key={weekStart}
                 className="grid grid-cols-7 border-b border-slate-200 last:border-b-0"
               >
+                <SeasonWeekBars
+                  weeks={seasonWeeks}
+                  from={weekStart}
+                  className="mt-7.5 h-4.5 text-[11px] leading-4.5 sm:mt-8 sm:h-5 sm:text-xs sm:leading-5"
+                />
                 {Array.from({ length: 7 }, (_, i) => {
                   const d = addDays(weekStart, i);
                   const inMonth = d.slice(0, 7) === date.slice(0, 7);
@@ -329,11 +390,12 @@ export default async function CalendarPage({
                   return (
                     <div
                       key={d}
+                      style={{ gridRow: 1, gridColumn: i + 1 }}
                       className={`min-h-20 min-w-0 border-r border-slate-200 p-1 last:border-r-0 sm:min-h-28 sm:p-1.5 ${inMonth ? "" : "bg-slate-50"}`}
                     >
                       <Link
                         href={href("day", d)}
-                        className={`inline-flex size-6 items-center justify-center rounded-full text-xs tabular-nums ${
+                        className={`flex size-6 items-center justify-center rounded-full text-xs tabular-nums ${
                           d === t
                             ? "bg-brand-600 font-bold text-white"
                             : inMonth
@@ -344,21 +406,21 @@ export default async function CalendarPage({
                       >
                         {Number(d.slice(8))}
                       </Link>
+                      {inWeek(seasonWeeks, d) && (
+                        <div className="mt-0.5 h-4.5 sm:h-5" />
+                      )}
                       <ul className="mt-0.5 space-y-0.5">
                         {list.slice(0, MONTH_CELL_MAX).map((m) => (
                           <li key={m.id}>
                             <Link
                               href={meetingHref(m)}
                               title={`${m.start_time}–${m.end_time} ${m.title}${m.cancelled ? " (cancelled)" : ""}${uncovered.has(m.id) ? " (no mentor until close)" : ""}`}
-                              className={`block truncate rounded px-1 py-0.5 text-[10px] leading-tight font-medium sm:text-xs ${tone(m, uncovered.has(m.id))}`}
+                              className={`flex gap-[0.25em] rounded px-1 py-0.5 text-[10px] leading-tight font-medium sm:text-xs ${tone(m, uncovered.has(m.id))}`}
                             >
                               <span className="tabular-nums">
                                 {m.start_time}
                               </span>
-                              <span className="hidden sm:inline">
-                                {" "}
-                                {m.title}
-                              </span>
+                              <ChipTitle m={m} />
                             </Link>
                           </li>
                         ))}
@@ -393,11 +455,24 @@ export default async function CalendarPage({
           className="card grid grid-cols-1 divide-y divide-slate-200 overflow-hidden md:grid-cols-7 md:divide-x md:divide-y-0"
           aria-label={title}
         >
+          {seasonWeeks.map((w) => (
+            <div key={w.id} className="p-2 md:hidden">
+              <SeasonWeekBanner week={w} />
+            </div>
+          ))}
+          <SeasonWeekBars
+            weeks={seasonWeeks}
+            from={from}
+            className="hidden h-6 text-xs leading-6 md:mt-10 md:block"
+          />
           {Array.from({ length: 7 }, (_, i) => {
             const d = addDays(from, i);
             const list = byDate.get(d) ?? [];
             return (
-              <div key={d} className="min-w-0 p-2 md:min-h-64">
+              <div
+                key={d}
+                className={`min-w-0 p-2 md:row-start-1 md:min-h-64 ${WEEK_COLUMNS[i]}`}
+              >
                 <Link
                   href={href("day", d)}
                   className={`mb-2 flex items-baseline gap-1.5 rounded-lg px-1 py-0.5 text-sm hover:bg-slate-50 ${d === t ? "text-brand-700" : "text-slate-700"}`}
@@ -414,6 +489,9 @@ export default async function CalendarPage({
                     <span className="text-xs font-medium">· Today</span>
                   )}
                 </Link>
+                {inWeek(seasonWeeks, d) && (
+                  <div className="mb-2 hidden h-6 md:block" />
+                )}
                 {list.length === 0 &&
                 coming(d).length === 0 &&
                 awayOn(d).length === 0 ? (
@@ -485,6 +563,9 @@ export default async function CalendarPage({
 
       {view === "day" && (
         <div className="space-y-3">
+          {seasonWeeks.map((w) => (
+            <SeasonWeekBanner key={w.id} week={w} />
+          ))}
           {(byDate.get(date) ?? []).length === 0 ? (
             <Card>
               <Empty>
@@ -585,6 +666,13 @@ export default async function CalendarPage({
         )}
       </div>
 
+      {seesAll && (
+        <SeasonWeeksCard
+          key={`${view}-${date}`}
+          weeks={allWeeks}
+          suggest={suggest}
+        />
+      )}
       {me && !info && <CalendarPlan me={me} />}
     </div>
   );
@@ -750,7 +838,7 @@ function DayPlans({
                     {subteamOf(l.user_id)}
                   </span>
                   <div className="text-xs text-slate-500">
-                    At {l.arrive_time} to {m?.title} ({m?.start_time}), every
+                    At {l.arrive_time} to {m?.base_title ?? m?.title} ({m?.start_time}), every
                     week{(reasons || l.user_id === me) && ` · ${l.reason}`}
                   </div>
                 </li>

@@ -1,5 +1,6 @@
 import { parseAudience } from "./audience";
 import { all, one, run, tx } from "./db";
+import { nameWeekMeetings } from "./season-weeks";
 import { getSettings, tz } from "./settings";
 import { addDays, localParts, weekdayOf, zonedToUtc } from "./timeutil";
 
@@ -40,6 +41,10 @@ export type Meeting = {
   rides_alert_at: string | null;
   /** Weekly meetings: when captains and lead mentors were told no mentor stays until close (closing-mentor.ts). */
   closing_alert_at: string | null;
+  /** The title it had before its season week named it (season-weeks.ts); null when no week does. */
+  base_title: string | null;
+  /** Renamed by hand during a season week, so the week leaves it alone. */
+  own_title: number;
 };
 
 export type SlotApplies = "all" | "in_season" | "off_season";
@@ -217,7 +222,7 @@ export function slotAppliesOn(rule: Pick<ScheduleRule, "weekday" | "applies">, d
   return weekdayOf(date) === rule.weekday && (rule.applies === "all" || rule.applies === kind);
 }
 
-/** Creates meetings from the weekly schedule up to `schedule_days_ahead` days from today. */
+/** Creates meetings from the weekly schedule up to `schedule_days_ahead` days from today, and names the ones in a season week. */
 export async function ensureScheduledMeetings(now = new Date()) {
   const { schedule_days_ahead, timezone } = await getSettings();
   const today = localParts(now, timezone).date;
@@ -249,6 +254,7 @@ export async function ensureScheduledMeetings(now = new Date()) {
       await run("UPDATE schedule SET generated_until = ? WHERE id = ?", horizon, rule.id);
     });
   }
+  await nameWeekMeetings();
 }
 
 /**
