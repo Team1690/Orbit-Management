@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { setMeetingsOnly } from "@/actions/calendar";
 import { CalendarPlan } from "@/components/calendar-plan";
-import { AutoRefresh, Reveal } from "@/components/client";
+import { AutoRefresh, Reveal, SubmitButton } from "@/components/client";
 import {
   AddVisitForm,
   EntryActions,
@@ -9,6 +10,7 @@ import {
   MyVisitAt,
 } from "@/components/mentor-visits";
 import {
+  CheckIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   PlusIcon,
@@ -23,6 +25,7 @@ import {
 import { Badge, Card, Empty, RsvpBadge } from "@/components/ui";
 import { audienceLabel, parseAudience } from "@/lib/audience";
 import { requireViewer } from "@/lib/auth";
+import { showsMeetingsOnly } from "@/lib/calendar-view";
 import { all } from "@/lib/db";
 import { fmtDate } from "@/lib/format";
 import { meetingAccess } from "@/lib/meeting-access";
@@ -61,6 +64,8 @@ export const metadata: Metadata = { title: "Calendar" };
 // Mentors mark their visits to weekly meetings here: the day view has the form on each one. Captains, lead
 // mentors and mentors see the weekly meetings where no mentor is marked "until close" in red.
 // The Info center only looks: the meetings that aren't closed, and every mentor who's coming.
+// "Meetings only" hides what's on top of the meetings: mentors coming, absences and standing lates. The red of a
+// meeting without a mentor until close stays: it's about the meeting.
 // Season weeks ("Prototype week") are a bar across their days for everyone; captains and lead mentors add them
 // in the card below the calendar (season-weeks.tsx).
 
@@ -155,6 +160,7 @@ export default async function CalendarPage({
   const view: View = VIEWS.some((v) => v.value === sp.view)
     ? (sp.view as View)
     : "month";
+  const meetingsOnly = await showsMeetingsOnly();
   const t = today();
   const date =
     typeof sp.date === "string" && DATE_RE.test(sp.date) ? sp.date : t;
@@ -253,7 +259,7 @@ export default async function CalendarPage({
     visitTeams(e).some((x) => helpsMe.has(x));
 
   const visitsOn = new Map<string, PlanEntry[]>();
-  for (const day of plan) {
+  for (const day of meetingsOnly ? [] : plan) {
     const list = day.entries.filter((e) => showsVisit(e) && !(info && e.skipped));
     if (list.length) visitsOn.set(day.date, list);
   }
@@ -263,7 +269,7 @@ export default async function CalendarPage({
       to,
       from,
     )
-  ).filter((a) => canSee(a.user_id, teamsOf(a.user_id)));
+  ).filter((a) => !meetingsOnly && canSee(a.user_id, teamsOf(a.user_id)));
   const awayOn = (d: string) =>
     away.filter((a) => a.start_date <= d && d <= a.end_date);
   const coming = (d: string) =>
@@ -274,7 +280,7 @@ export default async function CalendarPage({
     (m) => m.schedule_id !== null && !m.cancelled,
   );
   const lates =
-    view === "day" && dayMeetings.length
+    view === "day" && dayMeetings.length && !meetingsOnly
       ? (
           await all<LateArrival>(
             `SELECT l.user_id, l.schedule_id, l.arrive_time, l.reason FROM standing_lates l JOIN users u ON u.id = l.user_id
@@ -295,26 +301,39 @@ export default async function CalendarPage({
     <div>
       {info && <AutoRefresh seconds={60} />}
       <div className="mb-4 space-y-3">
-        <div
-          role="tablist"
-          aria-label="Calendar view"
-          className="grid grid-cols-3 rounded-xl bg-slate-100 p-1 sm:inline-grid sm:w-72"
-        >
-          {VIEWS.map((v) => (
-            <Link
-              key={v.value}
-              role="tab"
-              aria-selected={view === v.value}
-              href={href(v.value, date)}
-              className={`rounded-lg py-1.5 text-center text-sm font-medium ${
-                view === v.value
-                  ? "bg-white text-slate-900 shadow-sm"
-                  : "text-slate-600 hover:text-slate-900"
-              }`}
+        <div className="flex items-center gap-2">
+          <div
+            role="tablist"
+            aria-label="Calendar view"
+            className="grid grow grid-cols-3 rounded-xl bg-slate-100 p-1 sm:w-72 sm:grow-0"
+          >
+            {VIEWS.map((v) => (
+              <Link
+                key={v.value}
+                role="tab"
+                aria-selected={view === v.value}
+                href={href(v.value, date)}
+                className={`rounded-lg py-1.5 text-center text-sm font-medium ${
+                  view === v.value
+                    ? "bg-white text-slate-900 shadow-sm"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                {v.label}
+              </Link>
+            ))}
+          </div>
+          <form action={setMeetingsOnly}>
+            <input type="hidden" name="on" value={meetingsOnly ? "0" : "1"} />
+            <SubmitButton
+              className={`btn btn-sm whitespace-nowrap ${meetingsOnly ? "btn-primary border border-brand-600" : "btn-secondary"}`}
+              pressed={meetingsOnly}
+              title={meetingsOnly ? "Show mentors and absences again" : "Hide mentors and absences"}
             >
-              {v.label}
-            </Link>
-          ))}
+              {meetingsOnly && <CheckIcon width={14} height={14} />}
+              Meetings only
+            </SubmitButton>
+          </form>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <h1 className="mr-auto text-xl font-bold tracking-tight sm:text-2xl">
@@ -604,7 +623,7 @@ export default async function CalendarPage({
               ))}
             </ul>
           )}
-          {mentor && date >= t && dayMeetings.length === 0 && (
+          {mentor && !meetingsOnly && date >= t && dayMeetings.length === 0 && (
             <Card title="My visit">
               {(myEntries.get(date) ?? []).length === 0 && (
                 <p className="mb-3 text-sm text-slate-600">
@@ -655,11 +674,13 @@ export default async function CalendarPage({
             until close
           </span>
         )}
-        <span className="flex items-center gap-1.5">
-          <span className="size-2.5 rounded-sm bg-violet-200" /> Mentors coming
-          {!seesAll && view !== "day" && helpsMe.size > 0 && " to your teams"}
-        </span>
-        {!info && (
+        {!meetingsOnly && (
+          <span className="flex items-center gap-1.5">
+            <span className="size-2.5 rounded-sm bg-violet-200" /> Mentors coming
+            {!seesAll && view !== "day" && helpsMe.size > 0 && " to your teams"}
+          </span>
+        )}
+        {!info && !meetingsOnly && (
           <span className="flex items-center gap-1.5">
             <span className="size-2.5 rounded-sm bg-amber-100" />{" "}
             {showOverlays ? "Away" : "You're away"}

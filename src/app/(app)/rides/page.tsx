@@ -231,11 +231,11 @@ export default async function RidesPage({ searchParams }: PageProps<"/rides">) {
   const signedUp = new Set((await all<{ meeting_id: number }>("SELECT meeting_id FROM rides WHERE user_id = ?", user.id)).map((r) => r.meeting_id));
   const withRides = await rideMeetings();
   const visits = user.role === "mentor" ? await visitsOfMentor(user.id, withRides) : null;
-  // Captains and lead mentors see every rides meeting; everyone else the ones they're invited to or open ones.
-  // Mentors see the weekly ones they planned a visit during, and the Info center every one that isn't closed.
-  const meetings = withRides.filter((x) =>
-    info ? !isClosed(x) : staff || signedUp.has(x.id) || (visits && isWeekly(x) ? sees(x) && visits.has(x.id) : !!x.open_to_all || invited(x)),
-  );
+  /** Coming to a meeting: signed up, invited, or for a mentor at a weekly one, with a visit planned during it. */
+  const coming = (x: Meeting) => signedUp.has(x.id) || (visits && isWeekly(x) ? sees(x) && visits.has(x.id) : invited(x));
+  // Captains and lead mentors see every rides meeting, and the Info center every one that isn't closed. Everyone
+  // else the ones they're coming to, and every open one: anyone can sign up for its rides.
+  const meetings = withRides.filter((x) => (info ? !isClosed(x) : staff || !!x.open_to_all || coming(x)));
 
   if (meetings.length === 0) {
     return (
@@ -251,7 +251,9 @@ export default async function RidesPage({ searchParams }: PageProps<"/rides">) {
     );
   }
 
-  const m = meetings.find((x) => String(x.id) === wanted) ?? meetings[0];
+  const m = meetings.find((x) => String(x.id) === wanted) ?? (info || staff ? undefined : meetings.find(coming)) ?? meetings[0];
+  /** An open meeting they aren't expected at: they can sign up, but aren't asked to. */
+  const guest = !!m.open_to_all && !coming(m);
   const rides = await ridesFor(m.id);
   const board = boardFrom(rides, await savedByDriver(m.id));
   const mine = rides.find((r) => r.user_id === user.id);
@@ -305,7 +307,7 @@ export default async function RidesPage({ searchParams }: PageProps<"/rides">) {
               <span className="block font-semibold">{relativeDay(x.date)}</span>
               <span className="block text-xs">
                 {x.start_time}–{x.end_time}
-                {!info && (signedUp.has(x.id) ? " · signed up" : " · sign up")}
+                {!info && (signedUp.has(x.id) ? " · signed up" : x.open_to_all && !coming(x) ? " · open" : " · sign up")}
               </span>
             </Link>
           ))}
@@ -316,7 +318,21 @@ export default async function RidesPage({ searchParams }: PageProps<"/rides">) {
       <Card title="Your ride home">
         {!mine ? (
           <>
-            <p className="mb-4 text-sm text-slate-600">How are you getting home from this meeting? Pick one.</p>
+            <p className="mb-4 text-sm text-slate-600">
+              {!guest ? (
+                "How are you getting home from this meeting? Pick one."
+              ) : visits && isWeekly(m) ? (
+                <>
+                  You haven&apos;t planned a visit to this meeting. If you&apos;re coming, pick how you&apos;re getting home, and{" "}
+                  <Link href={`/calendar?view=day&date=${m.date}`} className="link">
+                    mark your visit
+                  </Link>{" "}
+                  so the team knows.
+                </>
+              ) : (
+                "You're not required at this meeting, but it's open. If you're coming, pick how you're getting home."
+              )}
+            </p>
             <Choices m={m} cars={board.cars} mine={mine} busTimes={busTimes} invites={invites} />
           </>
         ) : (

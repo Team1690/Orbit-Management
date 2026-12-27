@@ -117,7 +117,7 @@ export function boardFrom(rides: Ride[], savedSeats?: Map<number, number>) {
   };
 }
 
-/** Whether this person can sign up for this meeting's rides: mentors and captains for any; members when invited or it's open. */
+/** Whether this person can sign up for this meeting's rides: mentors and captains for any; members when it's open, or they're invited or volunteered. */
 export async function canRide(user: { id: number; role: string }, m: Meeting, member?: Member) {
   if (user.role === "info") return false;
   if (user.role !== "member") return true;

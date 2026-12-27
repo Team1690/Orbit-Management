@@ -52,10 +52,23 @@ export function ActionForm({
   );
 }
 
-export function SubmitButton({ children, className = "btn btn-primary", pendingText }: { children: ReactNode; className?: string; pendingText?: string }) {
+export function SubmitButton({
+  children,
+  className = "btn btn-primary",
+  pendingText,
+  title,
+  pressed,
+}: {
+  children: ReactNode;
+  className?: string;
+  pendingText?: string;
+  title?: string;
+  /** For a button that turns something on and off: whether it's on. */
+  pressed?: boolean;
+}) {
   const { pending } = useFormStatus();
   return (
-    <button type="submit" className={className} disabled={pending}>
+    <button type="submit" className={className} disabled={pending} title={title} aria-pressed={pressed}>
       {pending && pendingText ? pendingText : children}
     </button>
   );

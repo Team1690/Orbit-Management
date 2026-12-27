@@ -14,6 +14,7 @@ import { AttendanceBadge, Badge, Banner, Card, Empty, RsvpBadge, Stat } from "@/
 import { VisitRow } from "@/components/visit-row";
 import { computeAttendance, summaryFor } from "@/lib/attendance";
 import { canCheckOutSelf, requireUser } from "@/lib/auth";
+import { all } from "@/lib/db";
 import { firstName, fmtDate, fmtDay, fmtDuration, fmtHours, fmtTime, pct, relativeDay } from "@/lib/format";
 import { audienceLabel, parseAudience } from "@/lib/audience";
 import { meetingAccess } from "@/lib/meeting-access";
@@ -90,9 +91,13 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
   const visits = await recentVisits(user.id, 5);
 
   // Today's meeting with rides home: how this person is getting home (not asked of those who can't come).
-  const rideMeeting = (await rideMeetings()).find(
-    (m) => m.date === t && (user.role === "captain" || expected(m) || (!!m.open_to_all && !(mentor && isWeekly(m)))),
-  );
+  // The one they're expected at, or else signed up for, or else an open one.
+  const ridesToday = (await rideMeetings()).filter((m) => m.date === t);
+  const signedUp = new Set((await all<{ meeting_id: number }>("SELECT meeting_id FROM rides WHERE user_id = ?", user.id)).map((r) => r.meeting_id));
+  const rideMeeting =
+    ridesToday.find((m) => user.role === "captain" || expected(m)) ??
+    ridesToday.find((m) => signedUp.has(m.id)) ??
+    ridesToday.find((m) => !!m.open_to_all && !(mentor && isWeekly(m)));
   const rideNotComing = rideMeeting ? (await rsvpsFor([rideMeeting.id])).some((r) => r.user_id === user.id && r.response === "no") : true;
   const rides = rideMeeting && !rideNotComing ? await ridesFor(rideMeeting.id) : [];
   const myRide = rideSummary(
