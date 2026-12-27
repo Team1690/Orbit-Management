@@ -241,59 +241,110 @@ export function slotAppliesOn(rule: SlotDates, date: string, kind: "in_season" |
   return isSlotDay(rule, date) && (rule.applies === "all" || rule.applies === kind);
 }
 
+/** Every date from one to another. */
+function datesIn(from: string, to: string) {
+  const dates: string[] = [];
+  for (let d = from; d <= to; d = addDays(d, 1)) dates.push(d);
+  return dates;
+}
+
+/**
+ * For a slot for the subteams of the week: how many meetings it has from today on, in which season weeks, and
+ * the other weeks with why they have none. Not the ones whose day is over, or was deleted by a captain.
+ */
+export async function weekSlotCoverage(slot: ScheduleRule, now = new Date()) {
+  const today = localParts(now, (await getSettings()).timezone).date;
+  const from = slot.start_date && slot.start_date > today ? slot.start_date : today;
+  const weeks = await seasonWeeksBetween(from, slot.end_date ?? "9999-12-31");
+  const meetings = (await all<{ date: string }>("SELECT date FROM meetings WHERE schedule_id = ? AND date >= ?", slot.id, from)).map((m) => m.date);
+  const covered: string[] = [];
+  const without = { teams: [] as string[], day: [] as string[], season: [] as string[] };
+  const { kindOn } = await seasonKinds();
+  for (const w of weeks) {
+    if (meetings.some((d) => w.start_date <= d && d <= w.end_date)) {
+      covered.push(w.name);
+      continue;
+    }
+    const days = datesIn(w.start_date, w.end_date).filter((d) => isSlotDay(slot, d));
+    if (!w.teams.length) without.teams.push(w.name);
+    else if (!days.length) without.day.push(w.name);
+    else if (!days.some((d) => slotAppliesOn(slot, d, kindOn(d)))) without.season.push(w.name);
+  }
+  return { meetings: meetings.length, covered, without };
+}
+
 /** The main subteams of the season week on a date, looked up once for all of [from, to]. */
 async function weekTeamsIn(from: string, to: string) {
   const weeks = await seasonWeeksBetween(from, to);
   return (date: string) => weeks.find((w) => w.start_date <= date && date <= w.end_date)?.teams ?? [];
 }
 
+/** In-season meetings aren't created further ahead than this, in case of a typo in the year of a season. */
+const MAX_DAYS_AHEAD = 366;
+
+/** In-season or off-season for any date, looked up once; and the last in-season date there is. */
+async function seasonKinds() {
+  const seasons = await all<{ start_date: string; end_date: string }>("SELECT start_date, end_date FROM seasons WHERE kind = 'in_season'");
+  return {
+    kindOn: (date: string) => (seasons.some((s) => s.start_date <= date && date <= s.end_date) ? "in_season" : "off_season"),
+    lastInSeason: seasons.reduce((last, s) => (s.end_date > last ? s.end_date : last), ""),
+  } as const;
+}
+
 /**
- * Creates meetings from the weekly schedule up to `schedule_days_ahead` days from today (a daily one's all at
- * once), and names the ones in a season week. A slot for the subteams of the week has none on other days.
+ * Creates meetings from the weekly schedule, and names the ones in a season week. In-season ones are created up to
+ * the end of the season, so mentors can plan their visits; off-season ones `schedule_days_ahead` days from today,
+ * and a daily slot's all at once. A slot for the subteams of the week has none on days without any.
+ *
+ * generated_until is how far a slot's off-season days were done. When that moves on (every day) the rest of the
+ * season is gone over again, which only adds what's missing.
  */
 export async function ensureScheduledMeetings(now = new Date()) {
   const { schedule_days_ahead, timezone } = await getSettings();
   const today = localParts(now, timezone).date;
   const horizon = addDays(today, schedule_days_ahead);
-  const kinds = new Map<string, "in_season" | "off_season">();
-  const kindOn = async (d: string) => kinds.get(d) ?? kinds.set(d, await seasonKindOn(d)).get(d)!;
-  for (const rule of await all<ScheduleRule>("SELECT * FROM schedule WHERE active = 1")) {
-    let d = rule.generated_until ? addDays(rule.generated_until, 1) : (rule.start_date ?? today);
-    if (d < today) d = today;
-    const last = rule.end_date ?? horizon;
-    if (d > last) continue;
-    const forWeeks = !!parseAudience(rule.audience)?.week;
-    const weekTeams = forWeeks ? await weekTeamsIn(d, last) : () => [];
-    await tx(async () => {
-      for (; d <= last; d = addDays(d, 1)) {
-        if (!slotAppliesOn(rule, d, await kindOn(d))) continue;
-        const audience = forWeek(rule.audience, weekTeams(d));
-        if (audience === undefined) continue;
-        // Not one that's over today already, or everyone would be absent. One that's on when its week gets its
-        // subteams neither: they didn't know.
-        const { start, end } = meetingWindow({ date: d, start_time: rule.start_time, end_time: rule.end_time });
-        if ((forWeeks ? start : end) <= now) continue;
-        await run(
-          `INSERT INTO meetings (title, date, start_time, end_time, mandatory, rsvp, schedule_id, audience, reminder_hours, rides)
-           SELECT ?, ?, ?, ?, 1, 1, ?::int, ?::text, ?::int, ?::int
-            WHERE NOT EXISTS (SELECT 1 FROM meetings WHERE schedule_id = ? AND date = ?)
-              AND NOT EXISTS (SELECT 1 FROM schedule_skips WHERE schedule_id = ? AND date = ?)`,
-          rule.title,
-          d,
-          rule.start_time,
-          rule.end_time,
-          rule.id,
-          audience,
-          rule.reminder_hours,
-          rule.rides,
-          rule.id,
-          d,
-          rule.id,
-          d,
-        );
-      }
-      await run("UPDATE schedule SET generated_until = ? WHERE id = ?", last, rule.id);
-    });
+  const firstOf = (rule: ScheduleRule) => {
+    const next = rule.generated_until ? addDays(rule.generated_until, 1) : (rule.start_date ?? today);
+    return next < today ? today : next;
+  };
+  const lastOf = (rule: ScheduleRule) => rule.end_date ?? horizon;
+  const due = (await all<ScheduleRule>("SELECT * FROM schedule WHERE active = 1")).filter((r) => firstOf(r) <= lastOf(r));
+  if (due.length) {
+    const { kindOn, lastInSeason } = await seasonKinds();
+    const yearAhead = addDays(today, MAX_DAYS_AHEAD);
+    const restOfSeason = datesIn(addDays(horizon, 1), lastInSeason < yearAhead ? lastInSeason : yearAhead).filter((d) => kindOn(d) === "in_season");
+    const weekTeams = await weekTeamsIn(today, "9999-12-31");
+    for (const { id } of due) {
+      await tx(async () => {
+        const rule = await one<ScheduleRule>("SELECT * FROM schedule WHERE id = ? AND active = 1", id);
+        if (!rule || firstOf(rule) > lastOf(rule)) return; // removed, or just done by another request
+        const forWeeks = !!parseAudience(rule.audience)?.week;
+        const meetings = [];
+        for (const date of [...datesIn(firstOf(rule), lastOf(rule)), ...(rule.end_date ? [] : restOfSeason)]) {
+          if (!slotAppliesOn(rule, date, kindOn(date))) continue;
+          const audience = forWeek(rule.audience, weekTeams(date));
+          if (audience === undefined) continue;
+          // Not one that's over today already, or everyone would be absent. One that's on when its week gets its
+          // subteams neither: they didn't know.
+          const { start, end } = meetingWindow({ date, start_time: rule.start_time, end_time: rule.end_time });
+          if ((forWeeks ? start : end) > now) meetings.push({ date, audience });
+        }
+        if (meetings.length) {
+          await run(
+            `INSERT INTO meetings (title, date, start_time, end_time, mandatory, rsvp, schedule_id, audience, reminder_hours, rides)
+             SELECT s.title, d.date, s.start_time, s.end_time, 1, 1, s.id, d.audience, s.reminder_hours, s.rides
+               FROM schedule s, json_to_recordset(?::json) AS d(date text, audience text)
+              WHERE s.id = ?
+                AND NOT EXISTS (SELECT 1 FROM meetings m WHERE m.schedule_id = s.id AND m.date = d.date)
+                AND NOT EXISTS (SELECT 1 FROM schedule_skips k WHERE k.schedule_id = s.id AND k.date = d.date)
+              ORDER BY d.date`,
+            JSON.stringify(meetings),
+            id,
+          );
+        }
+        await run("UPDATE schedule SET generated_until = ? WHERE id = ?", lastOf(rule), id);
+      });
+    }
   }
   await nameWeekMeetings();
 }
@@ -338,20 +389,23 @@ export async function syncWeekSubteams(slot?: ScheduleRule, now = new Date()) {
 
 /**
  * After the season dates change: removes future meetings whose slot no longer applies on that date (unless
- * someone already answered the RSVP, or a captain moved it there), then fills in any dates a slot now applies to.
+ * someone already answered the RSVP by hand, or a captain moved it there), then fills in any dates a slot now applies to.
  */
 export async function resyncSchedule(now = new Date()) {
   const today = localParts(now, (await getSettings()).timezone).date;
   const rules = new Map((await all<ScheduleRule>("SELECT * FROM schedule WHERE active = 1")).map((r) => [r.id, r]));
+  const { kindOn } = await seasonKinds();
   await tx(async () => {
-    for (const m of await all<Meeting>(
+    const unanswered = await all<Meeting>(
       `SELECT * FROM meetings WHERE schedule_id IS NOT NULL AND date > ?
-         AND NOT EXISTS (SELECT 1 FROM rsvps r WHERE r.meeting_id = meetings.id)`,
+         AND NOT EXISTS (SELECT 1 FROM rsvps r WHERE r.meeting_id = meetings.id AND r.absence_id IS NULL AND r.standing_late_id IS NULL)`,
       today,
-    )) {
+    );
+    const gone = unanswered.filter((m) => {
       const rule = rules.get(m.schedule_id!);
-      if (!rule || (isSlotDay(rule, m.date) && !slotAppliesOn(rule, m.date, await seasonKindOn(m.date)))) await run("DELETE FROM meetings WHERE id = ?", m.id);
-    }
+      return !rule || (isSlotDay(rule, m.date) && !slotAppliesOn(rule, m.date, kindOn(m.date)));
+    });
+    await run("DELETE FROM meetings WHERE id IN (SELECT value::int FROM json_array_elements_text(?::json))", JSON.stringify(gone.map((m) => m.id)));
     await run("UPDATE schedule SET generated_until = NULL");
   });
   await ensureScheduledMeetings(now);

@@ -5,7 +5,7 @@ import { requireStaff } from "@/lib/auth";
 import { one, run, tx } from "@/lib/db";
 import { DATE_RE, str, type FormState } from "@/lib/forms";
 import { fmtDate } from "@/lib/format";
-import { syncWeekSubteams } from "@/lib/meetings";
+import { seasonKindOn, syncWeekSubteams } from "@/lib/meetings";
 import { MAX_WEEK_DAYS, seasonWeeksBetween } from "@/lib/season-weeks";
 import { getSettings } from "@/lib/settings";
 import { EXTRA_TEAMS, SUBTEAMS } from "@/lib/teams";
@@ -41,8 +41,9 @@ async function saved(w: { start: string; end: string }, done: string): Promise<F
     subteams > 0 && (subteams === 1 ? "One meeting is for its main subteams." : `${subteams} meetings are for its main subteams.`),
   ].filter(Boolean);
   if (parts.length) return { message: [done, ...parts].join(" ") };
+  if ((await seasonKindOn(w.end)) === "in_season") return { message: `${done} It has no weekly meetings.` };
   const { schedule_days_ahead } = await getSettings();
-  return { message: `${done} It has no weekly meetings yet. They're created ${schedule_days_ahead} days ahead.` };
+  return { message: `${done} It has no weekly meetings yet. Off-season ones are created ${schedule_days_ahead} days ahead.` };
 }
 
 export async function addSeasonWeek(_: FormState, fd: FormData): Promise<FormState> {

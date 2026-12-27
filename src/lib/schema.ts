@@ -594,6 +594,12 @@ const MIGRATIONS: string[] = [
   );
   ALTER TABLE schedule_skips ENABLE ROW LEVEL SECURITY;
   `,
+
+  // 29: in-season meetings are created up to the end of the season (ensureScheduledMeetings in meetings.ts). A day
+  // less done, so slots that were done for today create the rest of theirs right away.
+  `
+  UPDATE schedule SET generated_until = to_char(generated_until::date - 1, 'YYYY-MM-DD') WHERE generated_until IS NOT NULL AND end_date IS NULL;
+  `,
 ];
 
 /** Lock id shared by every app instance, so only one of them migrates at a time. */

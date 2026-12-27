@@ -5,9 +5,10 @@ import { redirect } from "next/navigation";
 import { requireStaff } from "@/lib/auth";
 import { one, run, tx } from "@/lib/db";
 import { DATE_RE, TIME_RE, bool, int, optStr, str, type FormState } from "@/lib/forms";
+import { fmtDate } from "@/lib/format";
 import { LATE_BY_OPTIONS } from "@/lib/late-by";
 import { forWeek, parseAudience, readAudience } from "@/lib/audience";
-import { ensureScheduledMeetings, getMeeting, setRsvp, syncWeekSubteams, type Meeting, type RsvpResponse, type ScheduleRule } from "@/lib/meetings";
+import { WEEKDAY_NAMES, ensureScheduledMeetings, getMeeting, setRsvp, syncWeekSubteams, weekSlotCoverage, type Meeting, type RsvpResponse, type ScheduleRule } from "@/lib/meetings";
 import { EXTRA_TEAMS, SUBTEAMS } from "@/lib/members";
 import { today } from "@/lib/periods";
 import { sendRsvpNotifications } from "@/lib/rsvp-reminders";
@@ -332,11 +333,21 @@ export async function addScheduleRule(_: FormState, fd: FormData): Promise<FormS
   );
   await ensureScheduledMeetings();
   revalidatePath("/", "layout");
-  return { message: await addedMessage(id, daily, !!parseAudience(audience)?.week) };
+  if (parseAudience(audience)?.week) return { message: await weekSlotMessage("Added", id) };
+  return { message: daily ? await dailyMessage(id) : await weeklyMessage(id, applies) };
 }
 
-/** What a new slot created, and what to look out for. */
-async function addedMessage(id: number, daily: boolean, forWeeks: boolean) {
+/** What a new weekly slot created, and how far ahead. */
+async function weeklyMessage(id: number, applies: ScheduleRule["applies"]) {
+  const { n, last } = (await one<{ n: number; last: string | null }>("SELECT COUNT(*) AS n, MAX(date) AS last FROM meetings WHERE schedule_id = ?", id))!;
+  const ahead = `Off-season ones are created ${(await getSettings()).schedule_days_ahead} days ahead.`;
+  if (n === 0) return applies === "in_season" ? "Added, with no meetings yet: set the in-season dates in Settings → Seasons." : `Added, with no meetings yet. ${ahead}`;
+  const created = `Added. ${n} meeting${n === 1 ? " was" : "s were"} created, up to ${fmtDate(last!)}.`;
+  return applies === "in_season" ? created : `${created} ${ahead}`;
+}
+
+/** What a new daily slot created, and what to look out for. */
+async function dailyMessage(id: number) {
   const { n, overlapping } = (await one<{ n: number; overlapping: number }>(
     `SELECT COUNT(*) AS n, COUNT(*) FILTER (WHERE EXISTS (
          SELECT 1 FROM meetings o WHERE o.id <> m.id AND o.date = m.date AND o.cancelled = 0 AND o.start_time < m.end_time AND o.end_time > m.start_time
@@ -345,15 +356,27 @@ async function addedMessage(id: number, daily: boolean, forWeeks: boolean) {
     id,
   ))!;
   const created = `${n} meeting${n === 1 ? " was" : "s were"} created`;
-  if (forWeeks) {
-    const when = daily ? "in these dates" : `in the next ${(await getSettings()).schedule_days_ahead} days`;
-    return n > 0
-      ? `Added. ${created}. Only days in a season week with main subteams get one.`
-      : `Added. No meetings yet: there's no season week with main subteams ${when}. They're created once there is one.`;
-  }
-  if (!daily) return "Added. Meetings for the next weeks were created.";
   const overlap = overlapping ? ` On ${overlapping === 1 ? "one of the days" : `${overlapping} of the days`} there's another meeting at the same time.` : "";
   return `Added. ${created}, one a day.${overlap}`;
+}
+
+/** The meetings of a slot for the subteams of the week, and the season weeks without one, with the reason. */
+async function weekSlotMessage(done: string, id: number) {
+  const slot = (await one<ScheduleRule>("SELECT * FROM schedule WHERE id = ?", id))!;
+  const { meetings, covered, without } = await weekSlotCoverage(slot);
+  // Isolated, so Hebrew names keep their order in the sentence.
+  const names = (weeks: string[]) => weeks.map((w) => `\u2068${w}\u2069`).join(", ");
+  const day = slot.weekday === null ? "day in these dates" : WEEKDAY_NAMES[slot.weekday];
+  return [
+    meetings > 0
+      ? `${done}: ${meetings} meeting${meetings === 1 ? "" : "s"}, in ${covered.length === 1 ? names(covered) : `${covered.length} season weeks`}.`
+      : `${done}, with no meetings yet. They're created once there's a season week for them in the Calendar.`,
+    without.teams.length && `None in ${names(without.teams)}: no main subteam picked yet.`,
+    without.day.length && `None in ${names(without.day)}: no ${day} in it.`,
+    without.season.length && `None in ${names(without.season)}: not in-season by the dates in Settings → Seasons.`,
+  ]
+    .filter(Boolean)
+    .join(" ");
 }
 
 /** Changes who a weekly slot is for, including its meetings from today on. */
@@ -371,7 +394,7 @@ export async function setScheduleAudience(id: number, _: FormState, fd: FormData
   });
   await nameWeekMeetings();
   revalidatePath("/", "layout");
-  return { message: "Saved." };
+  return { message: parseAudience(audience)?.week ? await weekSlotMessage("Saved", id) : "Saved." };
 }
 
 /** Turns rides home on or off for a weekly slot, including its meetings from today on. */

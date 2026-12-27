@@ -41,10 +41,11 @@ export function lateByFor(start: string, arrive: string) {
 }
 
 /** Upcoming meetings of the slot that take RSVPs and expect this person. */
-async function meetingsFor(s: StandingLate, now: Date) {
+async function meetingsFor(s: StandingLate, skip: Set<number>, now: Date) {
   const meetings = (
     await all<Meeting>("SELECT * FROM meetings WHERE schedule_id = ? AND date >= ? AND cancelled = 0 AND rsvp = 1 ORDER BY date", s.schedule_id, today())
-  ).filter((m) => meetingWindow(m).start > now);
+  ).filter((m) => !skip.has(m.id) && meetingWindow(m).start > now);
+  if (meetings.length === 0) return [];
   const expected = await computeAttendance(meetings, [s.user_id]);
   return meetings.filter((m) => expected.get(m.id)?.has(s.user_id));
 }
@@ -52,9 +53,9 @@ async function meetingsFor(s: StandingLate, now: Date) {
 /** Answers "Late" for the slot's meetings; `replace` also overwrites Coming and Late answers already given. Returns the meetings answered. */
 export async function applyStandingLate(s: StandingLate, replace: boolean, now = new Date()) {
   const answered: Meeting[] = [];
-  for (const m of await meetingsFor(s, now)) {
-    const mine = await one<{ response: string }>("SELECT response FROM rsvps WHERE meeting_id = ? AND user_id = ?", m.id, s.user_id);
-    if (mine && (mine.response === "no" || !replace)) continue;
+  const mine = await all<{ meeting_id: number; response: string }>("SELECT meeting_id, response FROM rsvps WHERE user_id = ?", s.user_id);
+  const keep = new Set(mine.filter((r) => r.response === "no" || !replace).map((r) => r.meeting_id));
+  for (const m of await meetingsFor(s, keep, now)) {
     await setRsvp(m.id, s.user_id, "late", s.reason, lateByFor(m.start_time, s.arrive_time), null, null, undefined, s.id);
     answered.push(m);
   }

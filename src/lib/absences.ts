@@ -18,8 +18,9 @@ export function upcomingAbsences(userId: number) {
 }
 
 /** Meetings in the absence's range that haven't started, take RSVPs and expect this student. */
-async function meetingsFor(a: Absence, now: Date) {
-  const meetings = (await meetingsBetween(a.start_date, a.end_date, false)).filter((m) => m.rsvp && meetingWindow(m).start > now);
+async function meetingsFor(a: Absence, skip: Set<number>, now: Date) {
+  const meetings = (await meetingsBetween(a.start_date, a.end_date, false)).filter((m) => m.rsvp && !skip.has(m.id) && meetingWindow(m).start > now);
+  if (meetings.length === 0) return [];
   const expected = await computeAttendance(meetings, [a.user_id]);
   return meetings.filter((m) => expected.get(m.id)?.has(a.user_id));
 }
@@ -27,8 +28,8 @@ async function meetingsFor(a: Absence, now: Date) {
 /** Answers "Can't come" for the absence's meetings; `replace` also overwrites answers already given. Returns the meetings answered. */
 export async function applyAbsence(a: Absence, replace: boolean, now = new Date()) {
   const answered: Meeting[] = [];
-  for (const m of await meetingsFor(a, now)) {
-    if (!replace && (await all("SELECT 1 FROM rsvps WHERE meeting_id = ? AND user_id = ?", m.id, a.user_id)).length) continue;
+  const mine = replace ? [] : await all<{ meeting_id: number }>("SELECT meeting_id FROM rsvps WHERE user_id = ?", a.user_id);
+  for (const m of await meetingsFor(a, new Set(mine.map((r) => r.meeting_id)), now)) {
     await setRsvp(m.id, a.user_id, "no", a.reason, null, null, a.id);
     answered.push(m);
   }

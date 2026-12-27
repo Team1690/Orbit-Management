@@ -34,7 +34,7 @@ export type Settings = {
   bus_1_reminder: string;
   /** "HH:MM": the same for bus route 70. */
   bus_70_reminder: string;
-  /** How many days ahead meetings are created from the weekly schedule. */
+  /** How many days ahead off-season meetings are created from the weekly schedule; in-season ones are up to the end of the season. */
   schedule_days_ahead: number;
   /** How often the check-in QR code changes, in minutes. */
   qr_rotate_min: number;

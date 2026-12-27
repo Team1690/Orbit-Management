@@ -113,7 +113,10 @@ export default async function SettingsPage() {
               </span>
             </span>
           </Field>
-          <Field label="Create meetings (days ahead)">
+          <Field
+            label="Create off-season meetings (days ahead)"
+            hint="For weekly meetings. In-season ones are created up to the end of the season, and daily ones for all their dates."
+          >
             <input name="schedule_days_ahead" type="number" min={7} max={90} defaultValue={s.schedule_days_ahead} className="input" />
           </Field>
           <Field label="QR code changes every (minutes)" hint="A scan still works for 45 seconds after the code changes.">

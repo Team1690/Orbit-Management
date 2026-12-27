@@ -52,6 +52,8 @@ export default async function MeetingsPage({ searchParams }: PageProps<"/meeting
   const students = people.filter((p) => p.role !== "mentor");
   const allMentors = people.filter((p) => p.role === "mentor");
   const upcoming = (await meetingsBetween(t, addDays(t, schedule_days_ahead))).filter((m) => meetingWindow(m).end > now);
+  // In-season and daily meetings are created further ahead.
+  const later = await meetingsBetween(addDays(t, schedule_days_ahead + 1), "9999-12-31");
   const slots = await slotsFor(upcoming.map((m) => m.id));
   const volunteers = await volunteersFor(upcoming.map((m) => m.id));
   /**
@@ -143,6 +145,11 @@ export default async function MeetingsPage({ searchParams }: PageProps<"/meeting
                   );
                 })}
               </ul>
+            )}
+            {later.length > 0 && (
+              <Link href={`/calendar?view=month&date=${later[0].date}`} className="link block border-t border-slate-100 px-4 py-3 text-sm sm:px-5">
+                {later.length} more from {fmtDate(later[0].date)} in the Calendar
+              </Link>
             )}
           </Card>
 
