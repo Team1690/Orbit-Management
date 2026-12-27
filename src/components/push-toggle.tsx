@@ -122,6 +122,28 @@ export function PushToggle({ publicKey, what = "alerts" }: { publicKey: string; 
   return <Controls push={usePush(publicKey, what)} what={what} />;
 }
 
+/** For someone who signed up: a notification on this device once they're approved. Their reminders are on from then too. */
+export function ApprovalPrompt({ publicKey, saved }: { publicKey: string; saved: boolean }) {
+  const push = usePush(publicKey, "reminders");
+  if (saved || push.justEnabled) return <p className="text-sm font-medium text-emerald-700">You&apos;ll get a notification here when you&apos;re approved.</p>;
+  if (push.state === "ios-install") {
+    return (
+      <p className="text-sm text-slate-600">
+        Want a notification when you&apos;re approved? On iPhone, add the app to your Home Screen first (Share → Add to Home Screen), then open it from there and log in.
+      </p>
+    );
+  }
+  if (push.state !== "off" && push.state !== "on") return null;
+  return (
+    <div>
+      <button type="button" className="btn btn-primary w-full" onClick={push.enable} disabled={push.busy}>
+        Notify me when I&apos;m approved
+      </button>
+      {push.note && <p className="mt-1 text-xs text-slate-500">{push.note}</p>}
+    </div>
+  );
+}
+
 /**
  * The home screen's "Reminders" card. It asks to turn reminders on and disappears once they
  * are on for this device; they can still be tested or turned off in Profile.

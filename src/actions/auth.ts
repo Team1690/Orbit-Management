@@ -7,6 +7,7 @@ import { one, run, tx } from "@/lib/db";
 import { EMAIL_RE, str, type FormState } from "@/lib/forms";
 import { findByInvite } from "@/lib/members";
 import { hashPassword, verifyPassword } from "@/lib/password";
+import { resumeSignup } from "@/lib/signups";
 import { setSetting, tz } from "@/lib/settings";
 import { localParts } from "@/lib/timeutil";
 
@@ -18,6 +19,8 @@ export async function login(_: FormState, fd: FormData): Promise<FormState> {
     email,
   );
   if (!user || !user.active || !verifyPassword(password, user.password_hash)) {
+    // Signed up with the team's link, but not approved yet.
+    if (!user && (await resumeSignup(email, password))) redirect("/join/waiting");
     return { error: "Wrong email or password." };
   }
   await startSession(user.id);

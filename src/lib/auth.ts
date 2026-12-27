@@ -66,18 +66,34 @@ export async function requireStaff(): Promise<SessionUser> {
   return user;
 }
 
-/** Only callable from Server Actions and Route Handlers (it sets a cookie). */
-export async function startSession(userId: number) {
-  const token = randomToken();
-  const expires = new Date(Date.now() + SESSION_DAYS * 86_400_000);
-  await run("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)", sha256(token), userId, expires.toISOString());
+const sessionExpiry = () => new Date(Date.now() + SESSION_DAYS * 86_400_000);
+
+/** This device's session token, whether or not it opens anything. */
+export async function sessionToken() {
+  return (await cookies()).get(SESSION_COOKIE)?.value ?? null;
+}
+
+/** Keeps a session token on this device. Only callable from Server Actions and Route Handlers (it sets a cookie). */
+export async function setSessionToken(token: string) {
   (await cookies()).set(SESSION_COOKIE, token, {
     httpOnly: true,
     sameSite: "lax",
     secure: await secureCookies(),
     path: "/",
-    expires,
+    expires: sessionExpiry(),
   });
+}
+
+/** Logs in the device that holds the token with this hash. */
+export async function saveSession(tokenHash: string, userId: number) {
+  await run("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)", tokenHash, userId, sessionExpiry().toISOString());
+}
+
+/** Only callable from Server Actions and Route Handlers (it sets a cookie). */
+export async function startSession(userId: number) {
+  const token = randomToken();
+  await saveSession(sha256(token), userId);
+  await setSessionToken(token);
 }
 
 export async function endSession() {

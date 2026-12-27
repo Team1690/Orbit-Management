@@ -8,6 +8,7 @@ import { FILTER_FORM_CLASS, MemberFilterFields } from "@/components/member-filte
 import { PersonAvatar } from "@/components/person-avatar";
 import { Badge, Card, Empty, PageHeader } from "@/components/ui";
 import { summaryFor } from "@/lib/attendance";
+import { SignupRequests } from "@/components/signup-requests";
 import { requireStaff } from "@/lib/auth";
 import { fmtHours, fmtTime, pct } from "@/lib/format";
 import { matchesFilter, param, rank, readMemberFilter } from "@/lib/member-filter";
@@ -37,7 +38,7 @@ const SORTS = [
 ];
 
 export default async function MembersPage({ searchParams }: PageProps<"/members">) {
-  await requireStaff();
+  const me = await requireStaff();
   const sp = await searchParams;
   const f = readMemberFilter(sp);
   const sort = SORTS.some((o) => o.value === sp.sort) ? param(sp, "sort") : "";
@@ -99,6 +100,8 @@ export default async function MembersPage({ searchParams }: PageProps<"/members"
           </>
         }
       />
+
+      <SignupRequests me={me} />
 
       <form className={`mb-4 ${FILTER_FORM_CLASS}`}>
         <MemberFilterFields value={f} people={FILTERS} />

@@ -1,19 +1,23 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { requireUser } from "@/lib/auth";
+import { getUser, requireUser } from "@/lib/auth";
 import { run } from "@/lib/db";
 import { SUBTEAMS } from "@/lib/members";
 import { pushToUsers, saveSubscription } from "@/lib/push";
+import { mySignup, saveSignupPush } from "@/lib/signups";
 
 type SubscriptionJSON = { endpoint?: string; keys?: { p256dh?: string; auth?: string } };
 
 // Anyone can turn on notifications for their own devices: captains get alerts, members get RSVP reminders.
 
 export async function savePushSubscription(sub: SubscriptionJSON) {
-  const me = await requireUser();
   if (!sub.endpoint?.startsWith("https://") || !sub.keys?.p256dh || !sub.keys.auth) return { ok: false };
-  await saveSubscription(me.id, { endpoint: sub.endpoint, p256dh: sub.keys.p256dh, auth: sub.keys.auth });
+  const keys = { endpoint: sub.endpoint, p256dh: sub.keys.p256dh, auth: sub.keys.auth };
+  // Someone who signed up and waits for approval: kept with their sign-up until then.
+  const signup = (await getUser()) ? null : await mySignup();
+  if (signup) await saveSignupPush(signup.id, keys);
+  else await saveSubscription((await requireUser()).id, keys);
   return { ok: true };
 }
 

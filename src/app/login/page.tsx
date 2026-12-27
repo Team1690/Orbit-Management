@@ -8,6 +8,7 @@ import { ActionForm, SubmitButton } from "@/components/client";
 import { Banner, Field } from "@/components/ui";
 import { getUser, hasAnyUsers, homeFor } from "@/lib/auth";
 import { PENDING_COOKIE } from "@/lib/qr";
+import { mySignup } from "@/lib/signups";
 
 export const metadata: Metadata = { title: "Log in" };
 
@@ -16,10 +17,11 @@ export default async function LoginPage() {
   if (!(await hasAnyUsers())) redirect("/setup");
   const user = await getUser();
   if (user) redirect(homeFor(user));
+  if (await mySignup()) redirect("/join/waiting");
   const pendingCheckin = (await cookies()).has(PENDING_COOKIE);
 
   return (
-    <AuthShell title="Log in" subtitle="Use the email your captains registered for you.">
+    <AuthShell title="Log in" subtitle="Use the email you signed up with, or the one your captains registered for you.">
       {pendingCheckin && <Banner tone="blue">Log in to finish checking in.</Banner>}
       <ActionForm action={login} className="space-y-4">
         <Field label="Email">

@@ -111,6 +111,26 @@ export function CopyButton({ value, children, className = "btn btn-secondary btn
   );
 }
 
+/** Opens the phone's share menu with a link; copies it where there's none. */
+export function ShareButton({ url, title }: { url: string; title: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button
+      type="button"
+      className="btn btn-primary btn-sm"
+      onClick={async () => {
+        // Closing the share menu without picking anything is an error too.
+        if (typeof navigator.share === "function") return void navigator.share({ title, url }).catch(() => {});
+        await navigator.clipboard.writeText(url);
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1500);
+      }}
+    >
+      {copied ? "Copied" : "Share"}
+    </button>
+  );
+}
+
 /** Re-renders the page's server data every `seconds` while the tab is visible. */
 export function AutoRefresh({ seconds = 20 }: { seconds?: number }) {
   const router = useRouter();

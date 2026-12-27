@@ -9,6 +9,7 @@ import { DATE_RE, EMAIL_RE, int, optStr, str, type FormState } from "@/lib/forms
 import { MACHINES, SUBTEAMS, createInvite, isMachineLevel, normalizeSubteam, setMachineTags, setMentorSubteams, setTeams, type MachineTag } from "@/lib/members";
 import { removePhoto, savePhoto } from "@/lib/photos";
 import { appOrigin } from "@/lib/qr";
+import { isRoleChoice, roleFields, type RoleFields } from "@/lib/roles";
 import { readVisitTimes } from "@/lib/visits";
 
 async function inviteUrl(token: string) {
@@ -19,20 +20,14 @@ async function emailTaken(email: string, exceptId?: number) {
   return !!(await one("SELECT 1 FROM users WHERE lower(email) = ? AND id <> ?", email, exceptId ?? 0));
 }
 
-type RoleFields = { role: Role; leadMentor: boolean; subteamLead: boolean };
-
-/** The Role dropdown: "lead_mentor" is a mentor with the lead flag, "subteam_lead" a member with theirs. */
-function readRole(fd: FormData): RoleFields {
+/** The Role dropdown. */
+function readRole(fd: FormData) {
   const choice = str(fd, "role");
-  return {
-    role: choice === "captain" || choice === "mentor" ? choice : choice === "lead_mentor" ? "mentor" : "member",
-    leadMentor: choice === "lead_mentor",
-    subteamLead: choice === "subteam_lead",
-  };
+  return roleFields(isRoleChoice(choice) ? choice : "member");
 }
 
 // Only captains give or change roles, so a lead mentor can't hand anyone (or themselves) captain access.
-const PLAIN_MEMBER: RoleFields = { role: "member", leadMentor: false, subteamLead: false };
+const PLAIN_MEMBER: RoleFields = roleFields("member");
 
 const LEAD_NEEDS_SUBTEAM = "A subteam lead needs a subteam: pick one.";
 

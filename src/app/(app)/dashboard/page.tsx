@@ -7,6 +7,7 @@ import { ExcuseButton, LeaveTag } from "@/components/leave-request";
 import { skipLabel } from "@/components/mentor-visits";
 import { PushToggle } from "@/components/push-toggle";
 import { PersonAvatar } from "@/components/person-avatar";
+import { SignupRequests } from "@/components/signup-requests";
 import { AttendanceBadge, Badge, Banner, Card, Empty, PageHeader, RsvpBadge, Stat } from "@/components/ui";
 import { alertsToday } from "@/lib/alerts";
 import { computeAttendance, summarize, type AttendanceEntry, type AttendanceSummary } from "@/lib/attendance";
@@ -381,6 +382,8 @@ export default async function DashboardPage({ searchParams }: PageProps<"/dashbo
           then <Link href="/members/new" className="link">add your members</Link>.
         </Banner>
       )}
+
+      <SignupRequests me={me} />
 
       {uncovered.length > 0 && (
         <Banner tone="red">

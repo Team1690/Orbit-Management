@@ -1,10 +1,10 @@
 import { Badge, Field } from "./ui";
 import { EXTRA_TEAMS, MACHINES, MACHINE_LEVELS, SCHOOL_SUBJECTS, SUBTEAMS, machineTagLabel, type MachineTag } from "@/lib/members";
 
-export function SubteamSelect({ defaultValue }: { defaultValue?: string | null }) {
+export function SubteamSelect({ defaultValue, required }: { defaultValue?: string | null; required?: boolean }) {
   return (
     <Field label="Subteam">
-      <select name="subteam" defaultValue={defaultValue ?? ""} className="input">
+      <select name="subteam" defaultValue={defaultValue ?? ""} required={required} className="input">
         <option value="">—</option>
         {SUBTEAMS.map((s) => (
           <option key={s}>{s}</option>
@@ -97,13 +97,25 @@ export function MachineBadges({ tags }: { tags: MachineTag[] }) {
   ));
 }
 
-export function SubjectInputs({ subject1, subject2, className = "" }: { subject1?: string | null; subject2?: string | null; className?: string }) {
+export function SubjectInputs({
+  subject1,
+  subject2,
+  optional,
+  className = "",
+}: {
+  subject1?: string | null;
+  subject2?: string | null;
+  /** Says so in the labels, on a form where most fields are required. */
+  optional?: boolean;
+  className?: string;
+}) {
+  const suffix = optional ? " (optional)" : "";
   return (
     <div className={`grid gap-4 sm:grid-cols-2 ${className}`}>
-      <Field label="School subject 1" hint="The subjects (majors) chosen at school.">
+      <Field label={`School subject 1${suffix}`} hint="The subjects (majors) chosen at school.">
         <input name="subject_1" list="school-subjects" defaultValue={subject1 ?? ""} className="input" placeholder="e.g. Physics" />
       </Field>
-      <Field label="School subject 2">
+      <Field label={`School subject 2${suffix}`}>
         <input name="subject_2" list="school-subjects" defaultValue={subject2 ?? ""} className="input" placeholder="e.g. Computer Science" />
       </Field>
       <datalist id="school-subjects">

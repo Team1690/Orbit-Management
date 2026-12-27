@@ -51,6 +51,8 @@ export type Settings = {
   qr_secret: string;
   /** Lets a projector or TV show the check-in QR without a captain logging in. */
   display_key: string;
+  /** The secret part of the sign-up link (/join/…); empty = no link. */
+  join_token?: string;
   /** Web Push keys, created the first time a captain turns on alerts. */
   vapid_public?: string;
   vapid_private?: string;
