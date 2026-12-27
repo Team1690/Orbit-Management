@@ -13,7 +13,8 @@ import {
   ChevronRightIcon,
   PlusIcon,
 } from "@/components/icons";
-import { Avatar, Badge, Card, Empty, RsvpBadge } from "@/components/ui";
+import { PersonAvatar } from "@/components/person-avatar";
+import { Badge, Card, Empty, RsvpBadge } from "@/components/ui";
 import {
   audienceLabel,
   audienceMember,
@@ -48,7 +49,9 @@ export const metadata: Metadata = { title: "Calendar" };
 // Captains and lead mentors see every meeting; everyone else sees the meetings they, or one of their
 // teams, are invited to, the ones they volunteered for, and every open meeting. Same rule as Home.
 // On top of the meetings: mentors' planned visits and people's planned absences. Captains and lead
-// mentors see everyone's; mentors and subteam leads their subteams'; everyone their own. Below, the
+// mentors see everyone's. In the week and month views everyone else sees the mentors visiting their own
+// teams; the day view lists every mentor coming that day, so anyone knows who to ask for help. Absences:
+// mentors and subteam leads their subteams'; everyone their own. Below, the
 // "Plan ahead" panel (calendar-plan.tsx) adds absences, standing lates and mentors' visits.
 // Mentors mark their visits to weekly meetings here: the day view has the form on each one. Captains and
 // lead mentors see the weekly meetings where no mentor stays until close in red.
@@ -182,7 +185,7 @@ export default async function CalendarPage({
   for (const m of meetings)
     byDate.set(m.date, [...(byDate.get(m.date) ?? []), m]);
 
-  // Who sees whose visits and absences: staff everyone's, mentors and subteam leads their teams', everyone their own.
+  // Who sees whose absences: staff everyone's, mentors and subteam leads their teams', everyone their own.
   const people = new Map((await listMembers()).map((p) => [p.id, p]));
   const myTeams = new Set(
     user.role === "mentor"
@@ -209,9 +212,18 @@ export default async function CalendarPage({
   const visitTeams = (e: PlanEntry) =>
     e.kind === "period" ? (e.team ? [e.team] : SUBTEAMS) : teamsOf(e.mentorId);
 
+  const helpsMe = new Set([...(me?.subteams ?? []), ...(me?.teams ?? [])]);
+  /** The day view has every mentor; the others the ones for the viewer's teams (all, without a team). */
+  const showsVisit = (e: PlanEntry) =>
+    view === "day" ||
+    seesAll ||
+    helpsMe.size === 0 ||
+    e.mentorId === user.id ||
+    visitTeams(e).some((x) => helpsMe.has(x));
+
   const visitsOn = new Map<string, PlanEntry[]>();
   for (const day of plan) {
-    const list = day.entries.filter((e) => canSee(e.mentorId, visitTeams(e)));
+    const list = day.entries.filter(showsVisit);
     if (list.length) visitsOn.set(day.date, list);
   }
   const away = (
@@ -576,12 +588,10 @@ export default async function CalendarPage({
             until close
           </span>
         )}
-        {showOverlays && (
-          <span className="flex items-center gap-1.5">
-            <span className="size-2.5 rounded-sm bg-violet-200" /> Mentors
-            coming
-          </span>
-        )}
+        <span className="flex items-center gap-1.5">
+          <span className="size-2.5 rounded-sm bg-violet-200" /> Mentors coming
+          {!seesAll && view !== "day" && helpsMe.size > 0 && " to your teams"}
+        </span>
         <span className="flex items-center gap-1.5">
           <span className="size-2.5 rounded-sm bg-amber-100" />{" "}
           {showOverlays ? "Away" : "You're away"}
@@ -688,7 +698,7 @@ function DayPlans({
                 key={e.key}
                 className={`flex flex-wrap items-center gap-3 ${e.skipped ? "opacity-60" : ""}`}
               >
-                <Avatar name={e.name} size={32} />
+                <PersonAvatar id={e.mentorId} name={e.name} size={32} />
                 <div className="min-w-0 flex-1 text-sm">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span
@@ -714,9 +724,6 @@ function DayPlans({
               </li>
             ))}
           </ul>
-          <Link href="/mentors" className="link mt-3 inline-block text-sm">
-            All mentors&apos; times
-          </Link>
         </Card>
       )}
       {away.length > 0 && (
@@ -724,10 +731,7 @@ function DayPlans({
           <ul className="space-y-2.5">
             {away.map((a) => (
               <li key={a.id} className="flex items-center gap-3 text-sm">
-                <Avatar
-                  name={nameOf(a.user_id) === "You" ? "You" : nameOf(a.user_id)}
-                  size={32}
-                />
+                <PersonAvatar id={a.user_id} name={nameOf(a.user_id)} size={32} />
                 <div className="min-w-0">
                   <div>
                     <span className="font-medium">{nameOf(a.user_id)}</span>{" "}

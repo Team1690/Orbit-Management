@@ -1,20 +1,30 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { after } from "next/server";
 import { requireUser, type SessionUser } from "@/lib/auth";
-import { all, one, run, tx } from "@/lib/db";
-import { firstName } from "@/lib/format";
+import { run } from "@/lib/db";
 import { TIME_RE, int, str, type FormState } from "@/lib/forms";
 import { getMeeting, type Meeting } from "@/lib/meetings";
-import { getMember } from "@/lib/members";
+import { EXTRA_TEAMS, SUBTEAMS, getMember } from "@/lib/members";
 import { today } from "@/lib/periods";
-import { BUS_ROUTES, RIDE_AREAS, canRide, leavingLabel, notifyRide, offerSeats, type RideKind } from "@/lib/rides";
+import { canCallNow, keepRinging, startCall } from "@/lib/ride-calls";
+import {
+  afterRideChange,
+  currentRide,
+  declineInvite,
+  joinCar,
+  passengersOf,
+  saveInvites,
+  savedSeats,
+  writeRide,
+  type CurrentRide,
+  type RideFields,
+} from "@/lib/ride-signups";
+import { BUS_ROUTES, RIDE_AREAS, canRide } from "@/lib/rides";
 
-// Signing up for a ride home (see rides.ts). Every action takes the meeting in meeting_id and works on the
-// signed-in person's own sign-up.
-
-type Fields = { kind: RideKind; seats?: number; areas?: string; leave_time?: string | null; driver_id?: number; area?: string };
-type Current = { kind: RideKind; driver_id: number | null; leave_time: string | null } | undefined;
+// Signing up for a ride home (see rides.ts and ride-signups.ts). Every action takes the meeting in meeting_id
+// and works on the signed-in person's own sign-up.
 
 async function context(fd: FormData) {
   const user = await requireUser();
@@ -25,61 +35,12 @@ async function context(fd: FormData) {
   return { user, m } as const;
 }
 
-function currentRide(meetingId: number, userId: number) {
-  return one<NonNullable<Current>>("SELECT kind, driver_id, leave_time FROM rides WHERE meeting_id = ? AND user_id = ?", meetingId, userId);
-}
-
-async function riders(meetingId: number, driverId: number) {
-  return (await all<{ user_id: number }>("SELECT user_id FROM rides WHERE meeting_id = ? AND kind = 'passenger' AND driver_id = ?", meetingId, driverId)).map(
-    (r) => r.user_id,
-  );
-}
-
-async function write(meetingId: number, userId: number, f: Fields) {
-  await run(
-    `INSERT INTO rides (meeting_id, user_id, kind, seats, areas, leave_time, driver_id, area) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT (meeting_id, user_id) DO UPDATE SET kind = EXCLUDED.kind, seats = EXCLUDED.seats, areas = EXCLUDED.areas,
-       leave_time = EXCLUDED.leave_time, driver_id = EXCLUDED.driver_id, area = EXCLUDED.area,
-       reminded_at = CASE WHEN rides.kind = EXCLUDED.kind AND rides.driver_id IS NOT DISTINCT FROM EXCLUDED.driver_id
-         AND rides.leave_time IS NOT DISTINCT FROM EXCLUDED.leave_time THEN rides.reminded_at END`,
-    meetingId,
-    userId,
-    f.kind,
-    f.seats ?? null,
-    f.areas ?? null,
-    f.leave_time ?? null,
-    f.driver_id ?? null,
-    f.area ?? null,
-  );
-}
-
-/** What a change means for other people: passengers of a driver who stopped, a driver whose passenger left, the waiting list. */
-async function afterChange(m: Meeting, me: SessionUser, before: Current, now: Fields | null) {
-  if (before?.kind === "driver" && now?.kind !== "driver") {
-    const left = await riders(m.id, me.id);
-    if (left.length) {
-      await run("DELETE FROM rides WHERE meeting_id = ? AND kind = 'passenger' AND driver_id = ?", m.id, me.id);
-      await notifyRide(left, m, `${me.name} isn't driving anymore`, "Pick another way home in Rides.");
-    }
-  }
-  if (before?.kind === "driver" && now?.kind === "driver" && before.leave_time !== (now.leave_time ?? null)) {
-    const passengers = await riders(m.id, me.id);
-    if (passengers.length) {
-      await run("UPDATE rides SET reminded_at = NULL WHERE meeting_id = ? AND driver_id = ?", m.id, me.id);
-      await notifyRide(passengers, m, `${firstName(me.name)} now leaves ${leavingLabel(now.leave_time ?? null)}`, `You're still riding with ${me.name}.`);
-    }
-  }
-  if (before?.kind === "passenger" && before.driver_id && !(now?.kind === "passenger" && now.driver_id === before.driver_id)) {
-    await notifyRide([before.driver_id], m, `${me.name} isn't riding with you anymore`, "Their seat is free again.");
-    await offerSeats(m.id, before.driver_id);
-  }
-  if (now?.kind === "driver") await offerSeats(m.id, me.id);
+async function afterChange(m: Meeting, me: SessionUser, before: CurrentRide, now: RideFields | null) {
+  await afterRideChange(m, me, before, now);
   revalidatePath("/", "layout");
 }
 
-
-
-/** Driving: seats for students, the areas, and when (a time, or empty = when the workshop closes). */
+/** Driving: seats for students, the areas, when (a time, or empty = when the workshop closes), and who gets the seats first. */
 export async function driveRide(_: FormState, fd: FormData): Promise<FormState> {
   const c = await context(fd);
   if ("error" in c) return { error: c.error };
@@ -91,38 +52,26 @@ export async function driveRide(_: FormState, fd: FormData): Promise<FormState> 
   if (areas.length === 0) return { error: "Pick at least one area you can drive to." };
   if (leave && !TIME_RE.test(leave)) return { error: "Pick when you're leaving." };
   const before = await currentRide(m.id, user.id);
-  const taken = before?.kind === "driver" ? (await riders(m.id, user.id)).length : 0;
+  const taken = before?.kind === "driver" ? (await passengersOf(m.id, user.id)).length : 0;
   if (taken > seats) return { error: `${taken} students are already riding with you. Keep at least ${taken} seats.` };
-  const f: Fields = { kind: "driver", seats, areas: areas.join("|"), leave_time: leave || null };
-  await write(m.id, user.id, f);
+  const teams = [...new Set(fd.getAll("invite_team").map(String))].filter((t) => SUBTEAMS.includes(t) || EXTRA_TEAMS.includes(t));
+  const people = fd.getAll("invite").map(Number).filter(Number.isSafeInteger);
+  const f: RideFields = { kind: "driver", seats, areas: areas.join("|"), leave_time: leave || null, invite_teams: teams.join("|") || null };
+  await writeRide(m.id, user.id, f);
+  await saveInvites(m.id, user.id, people, teams);
   await afterChange(m, user, before, f);
-  return { message: before?.kind === "driver" ? "Saved." : "You're driving. Students can join your car now." };
+  const saved = (await savedSeats(m.id)).filter((s) => s.driver_id === user.id).length;
+  const asked = saved ? ` ${saved} seat${saved === 1 ? " is" : "s are"} saved for people you invited, until they answer.` : "";
+  return { message: (before?.kind === "driver" ? "Saved." : "You're driving. Students can join your car now.") + asked };
 }
 
-/** Riding with a driver who has a free seat. */
+/** Riding with a driver who has a free seat, or saved one for them. */
 export async function rideWith(_: FormState, fd: FormData): Promise<FormState> {
   const c = await context(fd);
   if ("error" in c) return { error: c.error };
-  const { user, m } = c;
-  const driverId = Number(fd.get("driver_id"));
-  if (driverId === user.id) return { error: "That's your own car." };
-  const before = await currentRide(m.id, user.id);
-  if (before?.kind === "passenger" && before.driver_id === driverId) return { message: "You're already in this car." };
-  const result = await tx(async () => {
-    // Locks the driver's row so two students can't take the last seat at once.
-    const d = await one<{ seats: number }>("SELECT seats FROM rides WHERE meeting_id = ? AND user_id = ? AND kind = 'driver' FOR UPDATE", m.id, driverId);
-    if (!d) return "gone";
-    const taken = (await riders(m.id, driverId)).filter((id) => id !== user.id).length;
-    if (taken >= d.seats) return "full";
-    await write(m.id, user.id, { kind: "passenger", driver_id: driverId });
-    return "ok";
-  });
-  if (result === "gone") return { error: "That driver isn't driving anymore." };
-  if (result === "full") return { error: "That car just filled up. Pick another ride or join the waiting list." };
-  await afterChange(m, user, before, { kind: "passenger", driver_id: driverId });
-  await notifyRide([driverId], m, `${user.name} is riding with you`, "See who's in your car in Rides.");
-  const driver = await one<{ name: string }>("SELECT name FROM users WHERE id = ?", driverId);
-  return { message: `You're riding with ${driver?.name ?? "them"}.` };
+  const result = await joinCar(c.user, c.m, Number(fd.get("driver_id")));
+  revalidatePath("/", "layout");
+  return result;
 }
 
 export async function takeBus(_: FormState, fd: FormData): Promise<FormState> {
@@ -132,8 +81,8 @@ export async function takeBus(_: FormState, fd: FormData): Promise<FormState> {
   const bus = str(fd, "bus");
   if (!(bus in BUS_ROUTES)) return { error: "Pick a bus route." };
   const before = await currentRide(m.id, user.id);
-  const f: Fields = { kind: bus as keyof typeof BUS_ROUTES };
-  await write(m.id, user.id, f);
+  const f: RideFields = { kind: bus as keyof typeof BUS_ROUTES };
+  await writeRide(m.id, user.id, f);
   await afterChange(m, user, before, f);
   return { message: `You're on ${BUS_ROUTES[bus as keyof typeof BUS_ROUTES]}.` };
 }
@@ -146,8 +95,8 @@ export async function waitForRide(_: FormState, fd: FormData): Promise<FormState
   const area = str(fd, "area");
   if (!RIDE_AREAS.includes(area)) return { error: "Pick your area." };
   const before = await currentRide(m.id, user.id);
-  const f: Fields = { kind: "waiting", area };
-  await write(m.id, user.id, f);
+  const f: RideFields = { kind: "waiting", area };
+  await writeRide(m.id, user.id, f);
   await afterChange(m, user, before, f);
   return { message: `You're on the waiting list for ${area}. You'll get a message when a driver going there signs up.` };
 }
@@ -179,6 +128,21 @@ export async function declineOffer(_: FormState, fd: FormData): Promise<FormStat
     driverId,
     new Date().toISOString(),
   );
-  revalidatePath("/rides");
+  // The same answer to an invite from them: it takes their name out of the line.
+  await declineInvite(m, user.id, driverId);
+  revalidatePath("/", "layout");
+  return undefined;
+}
+
+/** "Leaving now": calls everyone in the driver's car to the main hallway, ringing until they answer (ride-calls.ts). */
+export async function leavingNow(_: FormState, fd: FormData): Promise<FormState> {
+  const c = await context(fd);
+  if ("error" in c) return { error: c.error };
+  const { user, m } = c;
+  if ((await currentRide(m.id, user.id))?.kind !== "driver") return { error: "You're not driving from this meeting." };
+  if (!canCallNow(m)) return { error: "You can call your passengers once the meeting has started." };
+  if ((await startCall(m, user.id)) === 0) return { error: "Nobody is riding with you." };
+  after(() => keepRinging().catch((err) => console.error("[orbit] ride call failed", err)));
+  revalidatePath("/", "layout");
   return undefined;
 }

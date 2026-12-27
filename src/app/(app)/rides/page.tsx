@@ -2,19 +2,23 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { cancelRide, declineOffer, driveRide, rideWith, takeBus, waitForRide } from "@/actions/rides";
 import { ActionForm, ConfirmButton, Reveal, SubmitButton } from "@/components/client";
-import { CarIcon } from "@/components/icons";
+import { InvitePicker, type Invitable } from "@/components/invite-picker";
+import { CarPeople, DriverInvites, LeavingNow, RideInvites } from "@/components/ride-people";
 import { Badge, CHIP_CLASS, Card, Empty, Field, PageHeader } from "@/components/ui";
 import { audienceMember, inAudience, parseAudience } from "@/lib/audience";
 import { isStaff, requireUser } from "@/lib/auth";
 import { all } from "@/lib/db";
-import { fmtDate, relativeDay } from "@/lib/format";
+import { firstName, fmtDate, relativeDay } from "@/lib/format";
 import { isWeekly, type Meeting } from "@/lib/meetings";
 import { getMember } from "@/lib/members";
 import { visitsOfMentor } from "@/lib/mentors";
+import { canCallNow } from "@/lib/ride-calls";
+import { invitesOf, savedByDriver } from "@/lib/ride-signups";
 import {
   BUS_ROUTES,
   RIDE_AREAS,
   boardFrom,
+  expectedRiders,
   leavingLabel,
   rideAreas,
   rideMeetings,
@@ -28,6 +32,9 @@ import { getSettings } from "@/lib/settings";
 import { volunteeredMeetingIds } from "@/lib/volunteers";
 
 export const metadata: Metadata = { title: "Rides" };
+
+/** "Leaving now" keeps ringing the passengers for most of a minute after the tap (ride-calls.ts). */
+export const maxDuration = 60;
 
 const BUSES = Object.keys(BUS_ROUTES) as BusKind[];
 
@@ -48,13 +55,16 @@ function MeetingId({ m }: { m: Meeting }) {
 
 const names = (rides: Ride[]) => rides.map((r) => r.name).join(", ");
 
-function DriverForm({ m, current, mentor }: { m: Meeting; current?: Ride; mentor?: boolean }) {
+/** Who a driver can invite, and who they already did. */
+type Invites = { people: Invitable[]; invited: number[] };
+
+function DriverForm({ m, current, invites }: { m: Meeting; current?: Ride; invites: Invites }) {
   const areas = current ? rideAreas(current) : [];
   return (
     <ActionForm action={driveRide} className="space-y-3 rounded-xl bg-slate-50 p-3">
       <MeetingId m={m} />
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label={mentor ? "Seats for students" : "Free seats"}>
+        <Field label="Free seats">
           <select name="seats" defaultValue={current?.seats ?? 3} className="input">
             {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
               <option key={n} value={n}>
@@ -85,6 +95,7 @@ function DriverForm({ m, current, mentor }: { m: Meeting; current?: Ride; mentor
           ))}
         </div>
       </fieldset>
+      <InvitePicker people={invites.people} teams={current?.invite_teams?.split("|") ?? []} invited={invites.invited} />
       <SubmitButton pendingText="Saving…">{current ? "Save" : "I'm driving"}</SubmitButton>
     </ActionForm>
   );
@@ -134,7 +145,7 @@ function CancelRide({ m, label, confirm }: { m: Meeting; label: string; confirm?
 }
 
 /** Every way home a student can pick. */
-function Choices({ m, cars, mine, busTimes }: { m: Meeting; cars: Car[]; mine: Ride | undefined; busTimes: Record<BusKind, string> }) {
+function Choices({ m, cars, mine, busTimes, invites }: { m: Meeting; cars: Car[]; mine: Ride | undefined; busTimes: Record<BusKind, string>; invites: Invites }) {
   const open = cars.filter((c) => c.free > 0 && c.driver.user_id !== mine?.user_id && !(mine?.kind === "passenger" && mine.driver_id === c.driver.user_id));
   return (
     <div className="space-y-5">
@@ -146,9 +157,10 @@ function Choices({ m, cars, mine, busTimes }: { m: Meeting; cars: Car[]; mine: R
               <li key={c.driver.user_id} className="flex items-center justify-between gap-3 py-2">
                 <div className="min-w-0">
                   <CarLine car={c} />
-                  <div className="text-xs text-slate-500">
+                  <div className="mb-1.5 text-xs text-slate-500">
                     {c.free} of {c.driver.seats} seats free
                   </div>
+                  <CarPeople driver={c.driver} passengers={c.passengers} compact />
                 </div>
                 <JoinCar m={m} driverId={c.driver.user_id} />
               </li>
@@ -202,7 +214,7 @@ function Choices({ m, cars, mine, busTimes }: { m: Meeting; cars: Car[]; mine: R
           <h3 className="text-sm font-semibold text-slate-900">I&apos;m driving</h3>
           <div className="mt-1">
             <Reveal label="Offer seats in my car">
-              <DriverForm m={m} />
+              <DriverForm m={m} invites={invites} />
             </Reveal>
           </div>
         </section>
@@ -246,7 +258,7 @@ export default async function RidesPage({ searchParams }: PageProps<"/rides">) {
 
   const m = meetings.find((x) => String(x.id) === wanted) ?? meetings[0];
   const rides = await ridesFor(m.id);
-  const board = boardFrom(rides);
+  const board = boardFrom(rides, await savedByDriver(m.id));
   const mine = rides.find((r) => r.user_id === user.id);
   const myCar = mine?.kind === "driver" ? board.cars.find((c) => c.driver.user_id === user.id) : mine?.kind === "passenger" ? board.cars.find((c) => c.driver.user_id === mine.driver_id) : undefined;
   const { bus_1_reminder, bus_70_reminder } = await getSettings();
@@ -261,8 +273,28 @@ export default async function RidesPage({ searchParams }: PageProps<"/rides">) {
   // Captains and lead mentors see everyone without a ride; subteam leads their own subteam.
   const unsigned = staff || lead ? (await unsignedRiders(m)).filter((s) => staff || s.subteam === me?.subteam) : [];
 
+  // For the driver's form: everyone expected at the meeting or already signed up.
+  const signed = new Map(rides.map((r) => [r.user_id, r]));
+  const about = (id: number) => {
+    const r = signed.get(id);
+    return !r ? "" : r.kind === "waiting" ? `Waiting for a ride to ${r.area}` : r.kind === "passenger" && r.driver_id === user.id ? "In your car" : "Has a ride";
+  };
+  const invites: Invites = {
+    people: [...new Map([...(await expectedRiders(m)), ...rides.map((r) => ({ id: r.user_id, name: r.name }))].map((p) => [p.id, p.name]))]
+      .filter(([id]) => id !== user.id)
+      .map(([id, name]) => ({ id, name, detail: about(id) }))
+      .sort((a, b) => a.name.localeCompare(b.name)),
+    invited: mine?.kind === "driver" ? (await invitesOf(m.id, user.id)).filter((i) => !i.by_team).map((i) => i.user_id) : [],
+  };
+  // While a meeting is on, its drivers can call their passengers, whichever meeting the page shows.
+  const drivingAt = new Set((await all<{ meeting_id: number }>("SELECT meeting_id FROM rides WHERE user_id = ? AND kind = 'driver'", user.id)).map((r) => r.meeting_id));
+  const leavingFrom = meetings.find((x) => drivingAt.has(x.id) && canCallNow(x));
+  const callable = leavingFrom && boardFrom(leavingFrom.id === m.id ? rides : await ridesFor(leavingFrom.id)).cars.find((c) => c.driver.user_id === user.id);
+
   return (
     <div className="mx-auto max-w-2xl space-y-4">
+      {leavingFrom && callable && <LeavingNow meeting={leavingFrom} driverId={user.id} passengers={callable.passengers} />}
+      <RideInvites userId={user.id} />
       <PageHeader title="Rides home" subtitle={`${m.title} · ${fmtDate(m.date)} · ${m.start_time}–${m.end_time}`} />
 
       {meetings.length > 1 && (
@@ -288,25 +320,25 @@ export default async function RidesPage({ searchParams }: PageProps<"/rides">) {
         {!mine ? (
           <>
             <p className="mb-4 text-sm text-slate-600">How are you getting home from this meeting? Pick one.</p>
-            <Choices m={m} cars={board.cars} mine={mine} busTimes={busTimes} />
+            <Choices m={m} cars={board.cars} mine={mine} busTimes={busTimes} invites={invites} />
           </>
         ) : (
           <div className="space-y-3">
             {mine.kind === "driver" && myCar && (
               <>
-                <div className="flex items-start gap-3">
-                  <CarIcon className="mt-0.5 shrink-0 text-brand-600" />
-                  <div>
-                    <div className="font-semibold">You&apos;re driving, leaving {leavingLabel(mine.leave_time)}</div>
-                    <div className="text-sm text-slate-600">
-                      To {rideAreas(mine).join(", ")} · {myCar.passengers.length} of {mine.seats} seats taken
-                    </div>
-                    <div className="mt-1 text-sm">{myCar.passengers.length ? `With you: ${names(myCar.passengers)}` : "Nobody has joined yet."}</div>
+                <div>
+                  <div className="font-semibold">You&apos;re driving, leaving {leavingLabel(mine.leave_time)}</div>
+                  <div className="text-sm text-slate-600">
+                    To {rideAreas(mine).join(", ")} · {myCar.passengers.length} of {mine.seats} seats taken
+                    {myCar.saved > 0 && `, ${myCar.saved} saved for people you invited`}
                   </div>
                 </div>
+                <CarPeople driver={myCar.driver} passengers={myCar.passengers} me={user.id} />
+                {myCar.passengers.length === 0 && <p className="text-sm text-slate-500">Nobody has joined yet.</p>}
+                <DriverInvites meetingId={m.id} driverId={user.id} teams={mine.invite_teams?.split("|") ?? []} />
                 <div className="flex flex-wrap gap-2">
-                  <Reveal label="Edit">
-                    <DriverForm m={m} current={mine} />
+                  <Reveal label="Edit or invite people">
+                    <DriverForm m={m} current={mine} invites={invites} />
                   </Reveal>
                   <CancelRide
                     m={m}
@@ -317,19 +349,18 @@ export default async function RidesPage({ searchParams }: PageProps<"/rides">) {
               </>
             )}
             {mine.kind === "passenger" && myCar && (
-              <div className="flex items-start gap-3">
-                <CarIcon className="mt-0.5 shrink-0 text-brand-600" />
+              <>
                 <div>
                   <div className="font-semibold">Riding with {myCar.driver.name}</div>
                   <div className="text-sm text-slate-600">
                     Leaving {leavingLabel(myCar.driver.leave_time)} · to {rideAreas(myCar.driver).join(", ")}
                   </div>
-                  {myCar.passengers.length > 1 && (
-                    <div className="mt-1 text-sm">Also in the car: {names(myCar.passengers.filter((p) => p.user_id !== user.id))}</div>
-                  )}
-                  <div className="mt-1 text-xs text-slate-500">You&apos;ll get a reminder 30 minutes before you leave.</div>
                 </div>
-              </div>
+                <CarPeople driver={myCar.driver} passengers={myCar.passengers} me={user.id} />
+                <p className="text-xs text-slate-500">
+                  You&apos;ll get a reminder 30 minutes before you leave, and your phone rings when {firstName(myCar.driver.name)} taps &quot;Leaving now&quot;.
+                </p>
+              </>
             )}
             {mine.kind === "waiting" && (
               <>
@@ -339,6 +370,9 @@ export default async function RidesPage({ searchParams }: PageProps<"/rides">) {
                     {offers.map((c) => (
                       <li key={c.driver.user_id} className="py-2.5">
                         <CarLine car={c} />
+                        <div className="mt-1.5">
+                          <CarPeople driver={c.driver} passengers={c.passengers} compact />
+                        </div>
                         <div className="mt-2 flex items-start gap-2">
                           <JoinCar m={m} driverId={c.driver.user_id} label="Ride with them" />
                           <ActionForm action={declineOffer}>
@@ -370,7 +404,7 @@ export default async function RidesPage({ searchParams }: PageProps<"/rides">) {
               <div className="flex flex-wrap gap-2">
                 <Reveal label="Change">
                   <div className="w-full rounded-xl border border-slate-200 p-3">
-                    <Choices m={m} cars={board.cars} mine={mine} busTimes={busTimes} />
+                    <Choices m={m} cars={board.cars} mine={mine} busTimes={busTimes} invites={invites} />
                   </div>
                 </Reveal>
                 <CancelRide m={m} label={mine.kind === "passenger" ? "Leave this car" : mine.kind === "waiting" ? "Leave the list" : "Undo"} />
@@ -405,11 +439,16 @@ export default async function RidesPage({ searchParams }: PageProps<"/rides">) {
               <li key={c.driver.user_id} className="py-3">
                 <div className="flex items-start justify-between gap-3">
                   <CarLine car={c} />
-                  <Badge tone={c.free ? "green" : "gray"}>
-                    {c.passengers.length}/{c.driver.seats} seats
-                  </Badge>
+                  <span className="flex shrink-0 flex-wrap justify-end gap-1">
+                    {c.saved > 0 && <Badge tone="yellow">{c.saved} saved</Badge>}
+                    <Badge tone={c.free ? "green" : "gray"}>
+                      {c.passengers.length}/{c.driver.seats} seats
+                    </Badge>
+                  </span>
                 </div>
-                <div className="mt-1 text-sm text-slate-700">{c.passengers.length ? names(c.passengers) : <span className="text-slate-400">Nobody yet</span>}</div>
+                <div className="mt-3">
+                  <CarPeople driver={c.driver} passengers={c.passengers} me={user.id} />
+                </div>
               </li>
             ))}
           </ul>

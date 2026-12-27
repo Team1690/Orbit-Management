@@ -11,7 +11,6 @@ import {
   GridIcon,
   HomeIcon,
   LogoutIcon,
-  MentorIcon,
   OrbitLogo,
   ScanIcon,
   SlidersIcon,
@@ -23,18 +22,15 @@ type NavLink = { href: string; label: string; icon: ComponentType<SVGProps<SVGSV
 
 const HOME_LINK: NavLink = { href: "/", label: "Home", icon: HomeIcon };
 const CALENDAR_LINK: NavLink = { href: "/calendar", label: "Calendar", icon: CalendarIcon };
-const MENTORS_LINK: NavLink = { href: "/mentors", label: "Mentors", icon: MentorIcon };
+const SUBTEAM_LINK: NavLink = { href: "/subteam", label: "Subteam", icon: UsersIcon };
 const RIDES_LINK: NavLink = { href: "/rides", label: "Rides", icon: CarIcon };
 const PROFILE_LINK: NavLink = { href: "/profile", label: "Profile", icon: UserIcon };
 
 // Scan isn't a tab: it's the home screen's Check in card and the icon in the top bar.
-const MEMBER_LINKS: NavLink[] = [HOME_LINK, CALENDAR_LINK, RIDES_LINK, MENTORS_LINK, PROFILE_LINK];
+const MEMBER_LINKS: NavLink[] = [HOME_LINK, CALENDAR_LINK, RIDES_LINK, PROFILE_LINK];
 
-/** Subteam leads also get their subteam's page, after Home. */
-const SUBTEAM_LEAD_LINKS: NavLink[] = [HOME_LINK, { href: "/subteam", label: "Subteam", icon: UsersIcon }, ...MEMBER_LINKS.slice(1)];
-
-/** Mentors can offer students a ride home. */
-const MENTOR_LINKS: NavLink[] = [HOME_LINK, CALENDAR_LINK, RIDES_LINK, MENTORS_LINK, PROFILE_LINK];
+/** Subteam leads and mentors also get their subteam's page, after Home. */
+const SUBTEAM_LINKS: NavLink[] = [HOME_LINK, SUBTEAM_LINK, CALENDAR_LINK, RIDES_LINK, PROFILE_LINK];
 
 // Hours isn't a tab: the Members page sorts by hours and links to the full hours report.
 const STAFF_LINKS: NavLink[] = [
@@ -43,16 +39,11 @@ const STAFF_LINKS: NavLink[] = [
   { href: "/meetings", label: "Meetings", icon: ClipboardIcon },
   CALENDAR_LINK,
   RIDES_LINK,
-  MENTORS_LINK,
 ];
 const CAPTAIN_LINKS = STAFF_LINKS;
 
-/**
- * Lead mentors: the captains' pages but Settings, plus Home for their one-tap check-in. Seven tabs don't
- * fit a phone, so there Calendar moves to the top bar.
- */
-const LEAD_MENTOR_DESKTOP: NavLink[] = [HOME_LINK, ...STAFF_LINKS];
-const LEAD_MENTOR_LINKS: NavLink[] = LEAD_MENTOR_DESKTOP.filter((l) => l !== CALENDAR_LINK);
+/** Lead mentors: the captains' pages but Settings, plus Home for their one-tap check-in. */
+const LEAD_MENTOR_LINKS: NavLink[] = [HOME_LINK, ...STAFF_LINKS];
 
 function isActive(pathname: string, href: string) {
   return href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(`${href}/`);
@@ -61,7 +52,7 @@ function isActive(pathname: string, href: string) {
 /** Touches that belong to the page itself: form fields, the camera, and anything that scrolls sideways. */
 function swipeBlocked(target: EventTarget | null) {
   for (let el = target instanceof Element ? target : null; el && el !== document.body; el = el.parentElement) {
-    if (el.matches("input, textarea, select, video, canvas, [data-no-swipe]")) return true;
+    if (el.matches("input, textarea, select, video, canvas, dialog, dialog *, [data-no-swipe]")) return true;
     const { overflowX } = getComputedStyle(el);
     if ((overflowX === "auto" || overflowX === "scroll") && el.scrollWidth > el.clientWidth) return true;
   }
@@ -211,15 +202,13 @@ export function Nav({
     ? CAPTAIN_LINKS
     : leadMentor
       ? LEAD_MENTOR_LINKS
-      : role === "mentor"
-        ? MENTOR_LINKS
-        : subteamLead
-          ? SUBTEAM_LEAD_LINKS
-          : MEMBER_LINKS;
+      : role === "mentor" || subteamLead
+        ? SUBTEAM_LINKS
+        : MEMBER_LINKS;
   const desktop = captain
     ? [...CAPTAIN_LINKS, profile, { href: "/settings", label: "Settings", icon: SlidersIcon }]
     : leadMentor
-      ? [...LEAD_MENTOR_DESKTOP, PROFILE_LINK]
+      ? [...LEAD_MENTOR_LINKS, PROFILE_LINK]
       : tabs;
   useSwipeTabs(tabs, pathname);
 
@@ -261,14 +250,9 @@ export function Nav({
               </>
             )}
             {leadMentor && (
-              <>
-                <Link href="/calendar" className="btn btn-ghost btn-sm md:hidden" aria-label="Calendar">
-                  <CalendarIcon />
-                </Link>
-                <Link href="/profile" className="btn btn-ghost btn-sm md:hidden" aria-label="Profile">
-                  <UserIcon />
-                </Link>
-              </>
+              <Link href="/profile" className="btn btn-ghost btn-sm md:hidden" aria-label="Profile">
+                <UserIcon />
+              </Link>
             )}
             {role !== "mentor" && (captain || pathname !== "/scan") && (
               <Link href="/scan" className="btn btn-ghost btn-sm" aria-label="Scan check-in code">

@@ -17,8 +17,7 @@ import { WEEKDAY_NAMES, type Meeting } from "@/lib/meetings";
 import { MEETING_CANCELLED, UNTIL_CLOSE_END, rowTimes, staysUntilClose, visitDuring, visitTimes, type MentorSlot, type PlanEntry } from "@/lib/mentors";
 import { weekdayOf } from "@/lib/timeutil";
 
-// A mentor's own visits, marked and changed the same way in the Calendar, on the Mentors page and on a
-// meeting's page.
+// A mentor's own visits, marked and changed the same way in the Calendar and on a meeting's page.
 
 /** Why a visit is off. */
 export function skipLabel(e: Pick<PlanEntry, "away">) {

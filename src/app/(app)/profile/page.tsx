@@ -4,7 +4,8 @@ import { updateMyProfile } from "@/actions/members";
 import Link from "next/link";
 import { setStaffAlerts, setSubteamAlertChoice, setSubteamAlerts } from "@/actions/push";
 import { ActionForm, SubmitButton } from "@/components/client";
-import { Avatar, Badge, Card, Field } from "@/components/ui";
+import { PersonAvatar } from "@/components/person-avatar";
+import { Badge, Card, Field } from "@/components/ui";
 import { requireUser } from "@/lib/auth";
 import { MachineBadges, SubjectInputs } from "@/components/member-fields";
 import { PushToggle } from "@/components/push-toggle";
@@ -26,7 +27,7 @@ export default async function ProfilePage() {
   return (
     <div className="mx-auto max-w-2xl space-y-4">
       <div className="flex items-center gap-4">
-        <Avatar name={m.name} size={56} />
+        <PersonAvatar id={m.id} name={m.name} size={72} />
         <div>
           <h1 className="text-2xl font-bold tracking-tight">{m.name}</h1>
           <div className="mt-1 flex flex-wrap gap-1.5 text-sm text-slate-500">

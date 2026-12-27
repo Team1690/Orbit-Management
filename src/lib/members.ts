@@ -1,6 +1,7 @@
 import { all, one, run } from "./db";
 import { randomToken, sha256 } from "./password";
 import type { Role } from "./auth";
+import { EXTRA_TEAMS, SUBTEAMS } from "./teams";
 
 export type Member = {
   id: number;
@@ -45,10 +46,7 @@ const MEMBER_COLUMNS = `id, name, email, role, active, lead_mentor, subteam_lead
   (SELECT string_agg(subteam, '|') FROM mentor_subteams ms WHERE ms.user_id = users.id) AS mentor_subteams,
   (SELECT string_agg(machine || ':' || level, '|') FROM member_machines mm WHERE mm.user_id = users.id) AS machines`;
 
-/** Every member belongs to one main subteam… */
-export const SUBTEAMS = ["CAD", "Mechanical", "Robot software", "Applications"];
-/** …and can also join any of these. */
-export const EXTRA_TEAMS = ["Strategy", "Scouting", "Electronics", "Drive team", "Pit", "Media", "Community outreach"];
+export { EXTRA_TEAMS, SUBTEAMS };
 
 /**
  * Workshop machines a member can be tagged on: "Capable" (can use it on their own) or "Guide" (can also teach

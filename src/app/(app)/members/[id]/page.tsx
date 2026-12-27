@@ -4,7 +4,8 @@ import { notFound } from "next/navigation";
 import { addNote, addVisit, deleteNote, deleteVisit, makeInviteLink, updateVisit } from "@/actions/members";
 import { captainCheckIn, captainCheckOut } from "@/actions/presence";
 import { ActionForm, ConfirmButton, SubmitButton } from "@/components/client";
-import { AttendanceBadge, Avatar, Badge, Card, Empty, Field, PageHeader, Stat } from "@/components/ui";
+import { PersonAvatar } from "@/components/person-avatar";
+import { AttendanceBadge, Badge, Card, Empty, Field, PageHeader, Stat } from "@/components/ui";
 import { ScheduledVisits, VisitRecords } from "@/components/mentor-records";
 import { computeAttendance, summaryFor } from "@/lib/attendance";
 import { requireStaff } from "@/lib/auth";
@@ -106,7 +107,7 @@ export default async function MemberPage({ params }: PageProps<"/members/[id]">)
       <PageHeader
         title={
           <span className="flex items-center gap-3">
-            <Avatar name={m.name} size={44} />
+            <PersonAvatar id={m.id} name={m.name} size={72} />
             <span>{m.name}</span>
           </span>
         }

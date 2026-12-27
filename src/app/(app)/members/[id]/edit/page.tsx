@@ -4,9 +4,11 @@ import { notFound } from "next/navigation";
 import { updateMember } from "@/actions/members";
 import { ActionForm, SubmitButton } from "@/components/client";
 import { Card, Field, PageHeader } from "@/components/ui";
+import { PhotoEditor } from "@/components/photo-editor";
 import { requireStaff } from "@/lib/auth";
 import { MachineTagFields, SubjectInputs, SubteamCheckboxes, SubteamSelect, TeamCheckboxes } from "@/components/member-fields";
 import { GRADES, SHIRT_SIZES, getMember, roleChoice, roleLabel } from "@/lib/members";
+import { photoUrl } from "@/lib/photos";
 
 export const metadata: Metadata = { title: "Edit member" };
 
@@ -28,6 +30,9 @@ export default async function EditMemberPage({ params }: PageProps<"/members/[id
           </Link>
         }
       />
+      <Card title="Profile picture" className="mb-4">
+        <PhotoEditor memberId={id} name={m.name} photo={await photoUrl(id)} />
+      </Card>
       <Card>
         <ActionForm action={updateMember.bind(null, id)} className="grid gap-4 sm:grid-cols-2">
           <Field label="Full name">

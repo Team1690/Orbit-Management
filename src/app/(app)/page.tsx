@@ -7,8 +7,10 @@ import { CarIcon, MentorIcon, ScanIcon, UserIcon } from "@/components/icons";
 import { InstallPrompt } from "@/components/install-prompt";
 import { SubteamNextMeeting } from "@/components/subteam-next-meeting";
 import { ReminderPrompt } from "@/components/push-toggle";
+import { RideInvites } from "@/components/ride-people";
 import { ScheduledVisits, VisitRecords } from "@/components/mentor-records";
-import { AttendanceBadge, Avatar, Badge, Banner, Card, Empty, RsvpBadge, Stat } from "@/components/ui";
+import { PersonAvatar } from "@/components/person-avatar";
+import { AttendanceBadge, Badge, Banner, Card, Empty, RsvpBadge, Stat } from "@/components/ui";
 import { VisitRow } from "@/components/visit-row";
 import { computeAttendance, summaryFor } from "@/lib/attendance";
 import { canCheckOutSelf, requireUser } from "@/lib/auth";
@@ -192,6 +194,8 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
 
       <InstallPrompt />
 
+      <RideInvites userId={user.id} />
+
       {rideMeeting && !rideNotComing && (
         <Link
           href={`/rides?m=${rideMeeting.id}`}
@@ -229,14 +233,15 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
         </Card>
       )}
 
-      {/* Mentors see who on their subteam is coming to the next meeting (no full dashboard). */}
-      {mentor && me?.subteams.map((st) => <SubteamNextMeeting key={st} subteam={st} title={`${st} · next meeting`} />)}
+      {/* Mentors and subteam leads see who on their subteam is coming to the next meeting. */}
+      {(mentor || (user.role === "member" && !!user.subteam_lead)) &&
+        me?.subteams.map((st) => <SubteamNextMeeting key={st} subteam={st} title={`${st} · next meeting`} fold />)}
 
       {!mentor && mentorsToday.length > 0 && (
         <Card
           title="Mentors coming today"
           actions={
-            <Link href="/mentors" className="link text-sm">
+            <Link href={`/calendar?view=day&date=${t}`} className="link text-sm">
               All
             </Link>
           }
@@ -244,7 +249,7 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
           <ul className="space-y-2">
             {mentorsToday.map((e) => (
               <li key={e.key} className="flex items-center gap-3 text-sm">
-                <Avatar name={e.name} size={30} />
+                <PersonAvatar id={e.mentorId} name={e.name} size={30} />
                 <span className="flex-1">
                   <span className="font-medium">{e.name}</span>
                   {e.note && <span className="block text-xs text-slate-500">{e.note}</span>}

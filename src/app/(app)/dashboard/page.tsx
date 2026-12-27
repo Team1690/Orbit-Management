@@ -6,7 +6,8 @@ import { AlertIcon, MonitorIcon, PlusIcon } from "@/components/icons";
 import { ExcuseButton, LeaveTag } from "@/components/leave-request";
 import { skipLabel } from "@/components/mentor-visits";
 import { PushToggle } from "@/components/push-toggle";
-import { AttendanceBadge, Avatar, Badge, Banner, Card, Empty, PageHeader, RsvpBadge, Stat } from "@/components/ui";
+import { PersonAvatar } from "@/components/person-avatar";
+import { AttendanceBadge, Badge, Banner, Card, Empty, PageHeader, RsvpBadge, Stat } from "@/components/ui";
 import { alertsToday } from "@/lib/alerts";
 import { computeAttendance, summarize, type AttendanceEntry, type AttendanceSummary } from "@/lib/attendance";
 import { requireStaff } from "@/lib/auth";
@@ -447,7 +448,7 @@ export default async function DashboardPage({ searchParams }: PageProps<"/dashbo
               <ul className="divide-y divide-slate-100">
                 {present.map((p) => (
                   <li key={p.visit_id} className="flex items-center gap-3 px-4 py-2.5 sm:px-5">
-                    <Avatar name={p.name} size={32} />
+                    <PersonAvatar id={p.user_id} name={p.name} size={32} />
                     <div className="min-w-0 flex-1">
                       <Link href={`/members/${p.user_id}`} className="flex items-center gap-1.5 truncate text-sm font-medium hover:underline">
                         {p.name}
@@ -588,7 +589,7 @@ export default async function DashboardPage({ searchParams }: PageProps<"/dashbo
             )}
           </Card>
 
-          <Card title="Mentors today" actions={<Link href="/mentors" className="link text-sm">Schedule</Link>}>
+          <Card title="Mentors today" actions={<Link href="/calendar?view=week" className="link text-sm">Schedule</Link>}>
             {mentorsToday.length === 0 ? (
               <p className="text-sm text-slate-500">No mentor visits planned today.</p>
             ) : (

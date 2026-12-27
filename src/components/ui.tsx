@@ -145,7 +145,21 @@ export function Field({ label, children, hint, className = "" }: { label: string
   );
 }
 
-export function Avatar({ name, size = 36 }: { name: string; size?: number }) {
+/** A round profile picture, or initials without one. Pages use PersonAvatar, which looks the picture up. */
+export function Avatar({ name, size = 36, photo }: { name: string; size?: number; photo?: string | null }) {
+  if (photo) {
+    return (
+      <img
+        src={photo}
+        alt=""
+        width={size}
+        height={size}
+        loading="lazy"
+        className="inline-block shrink-0 rounded-full bg-slate-100 object-cover"
+        style={{ width: size, height: size }}
+      />
+    );
+  }
   const initials = name
     .split(/\s+/)
     .filter(Boolean)

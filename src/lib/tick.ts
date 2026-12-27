@@ -10,6 +10,8 @@ import { checkClosingMentors } from "./closing-mentor";
 import { sendCheckoutFollowUps } from "./checkout-reminders";
 import { sendCheckinReminders } from "./checkin-reminders";
 import { applyStandingLatesToNewMeetings } from "./standing-lates";
+import { ringCalls } from "./ride-calls";
+import { sendRideInvites } from "./ride-signups";
 import { sendRideAlerts, sendRideReminders, sendRideSignupReminders } from "./rides";
 import { createRsvpVisits } from "./rsvp-visits";
 import { applyAbsencesToNewMeetings } from "./absences";
@@ -25,6 +27,8 @@ export async function runTick(force = false) {
   const now = Date.now();
   if (!force && now - lastTick < 30_000) return;
   lastTick = now;
+  // First, because someone is waiting in the hallway.
+  await ringCalls(new Date(now));
   await ensureScheduledMeetings(new Date(now));
   // Yesterday's plan is saved before anything asks who was expected then.
   await saveMentorPlans(new Date(now));
@@ -41,6 +45,7 @@ export async function runTick(force = false) {
   await createRsvpVisits(new Date(now));
   await sendCheckinReminders(new Date(now));
   await sendCheckoutFollowUps(new Date(now));
+  await sendRideInvites(new Date(now));
   await sendRideSignupReminders(new Date(now));
   await sendRideAlerts(new Date(now));
   await sendRideReminders(new Date(now));

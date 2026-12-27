@@ -486,6 +486,54 @@ const MIGRATIONS: string[] = [
   -- When captains and lead mentors were told no mentor stays until this weekly meeting closes; cleared once one does.
   ALTER TABLE meetings ADD COLUMN closing_alert_at TEXT;
   `,
+
+  // 24: profile pictures (photos.ts); drivers inviting people to their car (ride-signups.ts); a driver's
+  // "Leaving now" call to their passengers (ride-calls.ts).
+  `
+  CREATE TABLE member_photos (
+    user_id    INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    -- A small square JPEG, base64.
+    jpeg       TEXT NOT NULL,
+    -- Changes with every upload, so browsers can keep a picture for good.
+    version    TEXT NOT NULL,
+    updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    updated_at TEXT NOT NULL
+  );
+  -- Only the app (the tables' owner) reads pictures, never the database host's public API.
+  ALTER TABLE member_photos ENABLE ROW LEVEL SECURITY;
+
+  -- The teams a driver invited, "|"-joined; each of their students gets a row in ride_invites.
+  ALTER TABLE rides ADD COLUMN invite_teams TEXT;
+  CREATE TABLE ride_invites (
+    meeting_id  INTEGER NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+    driver_id   INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    -- 1: invited through a team, 0: picked by name (first in line).
+    by_team     INTEGER NOT NULL DEFAULT 0,
+    -- When they were asked: a seat is saved for them from then until they answer. NULL: in line for one.
+    asked_at    TEXT,
+    -- The last time they got the question.
+    reminded_at TEXT,
+    declined_at TEXT,
+    PRIMARY KEY (meeting_id, driver_id, user_id)
+  );
+  CREATE INDEX ride_invites_user ON ride_invites(user_id);
+
+  CREATE TABLE ride_calls (
+    meeting_id   INTEGER NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+    driver_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    passenger_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    called_at    TEXT NOT NULL,
+    -- How many times it rang, and when it last did.
+    rings        INTEGER NOT NULL DEFAULT 0,
+    last_at      TEXT,
+    answered_at  TEXT,
+    -- 1: "I'm coming", 0: "Not coming".
+    coming       INTEGER,
+    PRIMARY KEY (meeting_id, driver_id, passenger_id)
+  );
+  CREATE INDEX ride_calls_passenger ON ride_calls(passenger_id);
+  `,
 ];
 
 /** Lock id shared by every app instance, so only one of them migrates at a time. */

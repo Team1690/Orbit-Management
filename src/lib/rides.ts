@@ -4,7 +4,9 @@ import { firstName, relativeDay } from "./format";
 import { getMeeting, isWeekly, meetingWindow, type Meeting } from "./meetings";
 import { meetingMentors } from "./mentors";
 import { listMembers, type Member } from "./members";
-import { pushToCaptains, pushToUsers } from "./push";
+import { photoUrl } from "./photos";
+import { pushToCaptains, pushToUsers, type PushPayload } from "./push";
+import { savedByDriver, savedSeats } from "./ride-signups";
 import { getSettings, tz } from "./settings";
 import { addDays, localParts, zonedToUtc } from "./timeutil";
 
@@ -14,12 +16,15 @@ import { addDays, localParts, zonedToUtc } from "./timeutil";
 //   passenger  driver_id: riding with that driver
 //   waiting    area: the waiting list for that area. A driver who signs up for it (or frees a seat) messages
 //              everyone waiting there once (ride_offers), and they can join with one tap or say no thanks.
+//              People the driver invited come first (ride-signups.ts).
 //   bus_1, bus_70  a bus route: no seat limit and no leaving time
 // Everyone expected picks one of these, mentors included: at one-off meetings like students, at weekly ones when
 // they planned a visit during it. Every minute:
 //   sendRideSignupReminders  people who are coming but haven't signed up, every `rides_remind_every_hours`
 //   sendRideReminders        passengers and their driver 30 minutes before the car leaves; bus riders still
 //                            checked in at each bus's reminder time (Settings)
+//   sendRideInvites          drivers' invites: who gets a seat, and the hourly question (ride-signups.ts)
+//   ringCalls                a driver's "Leaving now" call to their passengers (ride-calls.ts)
 //   sendRideAlerts           `rides_alert_hours` before the meeting ends, captains and subteam leads get who has no ride yet
 
 export const RIDE_AREAS = ["Binyamina - East", "Binyamina - West", "Givat Ada", "Alona", "Pardes Hana", "Zichron Ya'akov", "Or Akiva"];
@@ -37,6 +42,8 @@ export type Ride = {
   leave_time: string | null;
   driver_id: number | null;
   area: string | null;
+  /** For drivers: the teams they invited, "|"-joined (ride-signups.ts). */
+  invite_teams: string | null;
   reminded_at: string | null;
   created_at: string;
   name: string;
@@ -87,15 +94,17 @@ export function rideMeetings(now = new Date()) {
   return all<Meeting>("SELECT * FROM meetings WHERE rides = 1 AND cancelled = 0 AND date >= ? AND date <= ? ORDER BY date, start_time", t, addDays(t, 13));
 }
 
-export type Car = { driver: Ride; passengers: Ride[]; free: number };
+/** saved: seats kept for people the driver invited who haven't answered yet; free: open to anyone. */
+export type Car = { driver: Ride; passengers: Ride[]; saved: number; free: number };
 
-/** The rides of one meeting, grouped for the board. */
-export function boardFrom(rides: Ride[]) {
+/** The rides of one meeting, grouped for the board. `savedSeats`: by driver id (savedByDriver), where free seats matter. */
+export function boardFrom(rides: Ride[], savedSeats?: Map<number, number>) {
   const cars: Car[] = rides
     .filter((r) => r.kind === "driver")
     .map((driver) => {
       const passengers = rides.filter((r) => r.kind === "passenger" && r.driver_id === driver.user_id);
-      return { driver, passengers, free: Math.max(0, (driver.seats ?? 0) - passengers.length) };
+      const saved = savedSeats?.get(driver.user_id) ?? 0;
+      return { driver, passengers, saved, free: Math.max(0, (driver.seats ?? 0) - passengers.length - saved) };
     })
     .sort((a, b) => (a.driver.leave_time ?? "99:99").localeCompare(b.driver.leave_time ?? "99:99") || a.driver.name.localeCompare(b.driver.name));
   const waiting = RIDE_AREAS.map((area) => ({ area, people: rides.filter((r) => r.kind === "waiting" && r.area === area) })).filter((w) => w.people.length);
@@ -156,18 +165,18 @@ export async function unsignedRiders(m: Meeting, now = new Date()) {
 }
 
 /** "today", "tomorrow" or "on Thu 18 Dec", for messages. */
-function dayOf(m: Meeting) {
+export function dayOf(m: Meeting) {
   const d = relativeDay(m.date);
   return d === "Today" || d === "Tomorrow" ? d.toLowerCase() : `on ${d}`;
 }
-const ridesUrl = (meetingId: number) => `/rides?m=${meetingId}`;
+export const ridesUrl = (meetingId: number) => `/rides?m=${meetingId}`;
 
 /** Messages everyone on the waiting list for this driver's areas about the free seats, once per driver. */
 export async function offerSeats(meetingId: number, driverId: number) {
   const m = await getMeeting(meetingId);
   if (!m || !m.rides || m.cancelled) return;
   const rides = await ridesFor(meetingId);
-  const car = boardFrom(rides).cars.find((c) => c.driver.user_id === driverId);
+  const car = boardFrom(rides, await savedByDriver(meetingId)).cars.find((c) => c.driver.user_id === driverId);
   if (!car || car.free === 0) return;
   const areas = rideAreas(car.driver);
   const told = new Set(
@@ -180,13 +189,14 @@ export async function offerSeats(meetingId: number, driverId: number) {
       body: `${m.title} ${dayOf(m)}: to ${w.area}, leaving ${leavingLabel(car.driver.leave_time)}. Want to go with them? Open Rides to join.`,
       url: ridesUrl(meetingId),
       tag: `ride-offer-${meetingId}`,
+      icon: await photoUrl(driverId),
     }).catch((err) => console.error("[orbit] ride offer push failed", err));
   }
 }
 
 /** Tells people about a change to their ride (a driver who stopped, a passenger who left…). */
-export async function notifyRide(userIds: number[], m: Meeting, title: string, body: string) {
-  await pushToUsers(userIds, { title, body: `${m.title} ${dayOf(m)}. ${body}`, url: ridesUrl(m.id), tag: `ride-${m.id}` }).catch((err) =>
+export async function notifyRide(userIds: number[], m: Meeting, title: string, body: string, extra: Pick<PushPayload, "icon" | "tag"> = {}) {
+  await pushToUsers(userIds, { title, body: `${m.title} ${dayOf(m)}. ${body}`, url: ridesUrl(m.id), tag: `ride-${m.id}`, ...extra }).catch((err) =>
     console.error("[orbit] ride push failed", err),
   );
 }
@@ -225,7 +235,9 @@ export async function sendRideSignupReminders(now = new Date()) {
     });
     const askMentors = isWeekly(m) && now.getTime() >= start.getTime() - rsvp_open_hours * HOUR;
     if (due.length === 0 && !askMentors) continue;
-    const unsigned = await unsignedRiders(m, now);
+    // People a driver invited have their own hourly question.
+    const invited = new Set((await savedSeats(m.id)).map((s) => s.user_id));
+    const unsigned = (await unsignedRiders(m, now)).filter((s) => !invited.has(s.id));
     const roleOf = new Map(unsigned.map((s) => [s.id, s.role]));
     const to = askMentors
       ? await mentorsToRemind(
@@ -380,6 +392,7 @@ export async function sendRideReminders(now = new Date()) {
           m,
           `Leaving ${when} with ${firstName(driver.name)}`,
           `${driver.name} is driving you home${others.length ? `, with ${others.join(", ")}` : ""}. Check out on your way.`,
+          { icon: await photoUrl(driver.user_id) },
         );
       }
     }

@@ -127,12 +127,6 @@ export function mentorPeriods(fromDate: string, userId?: number) {
   );
 }
 
-export function listMentors() {
-  return all<{ id: number; name: string; subteam: string | null }>(
-    `SELECT id, name, ${MENTOR_SUBTEAMS} FROM users u WHERE role = 'mentor' AND active = 1 ORDER BY lower(name)`,
-  );
-}
-
 export function mentorSlots(userId?: number) {
   return all<MentorSlot>(
     `SELECT s.id, s.user_id, u.name, ${MENTOR_SUBTEAMS}, s.weekday, s.start_time, s.end_time, s.until_close, s.note, s.created_at

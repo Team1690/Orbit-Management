@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { canCheckOutSelf, getUser, isStaff, requireStaff, requireUser, type SessionUser } from "@/lib/auth";
+import { canCheckOutSelf, getUser, isStaff, requireStaff, requireUser, viewsSubteam, type SessionUser } from "@/lib/auth";
 import { getMember } from "@/lib/members";
 import { all, run } from "@/lib/db";
 import { notifyExcused, notifyLeaveRequest } from "@/lib/leave-requests";
@@ -45,15 +45,15 @@ export async function checkOutSelf() {
   revalidatePath("/", "layout");
 }
 
-/** Captains and lead mentors can check out (and excuse) anyone; a subteam lead, students on their own subteam. */
+/** Captains and lead mentors can check out (and excuse) anyone; a subteam lead or a mentor, students on their own subteams. */
 async function canCheckOut(user: SessionUser, targetId: number) {
   if (isStaff(user)) return true;
-  if (user.role !== "member" || !user.subteam_lead) return false;
-  const [lead, target] = await Promise.all([getMember(user.id), getMember(targetId)]);
-  return !!lead?.subteam && !!target && target.role !== "mentor" && target.subteam === lead.subteam;
+  if (!viewsSubteam(user)) return false;
+  const [viewer, target] = await Promise.all([getMember(user.id), getMember(targetId)]);
+  return !!viewer && !!target?.subteam && target.role !== "mentor" && viewer.subteams.includes(target.subteam);
 }
 
-/** A subteam lead checks out someone on their own subteam (captains and lead mentors can check out anyone). */
+/** A subteam lead or mentor checks out someone on their own subteam (captains and lead mentors can check out anyone). */
 export async function leadCheckOut(fd: FormData) {
   const user = await requireUser();
   const userId = Number(fd.get("user_id"));
@@ -82,7 +82,7 @@ export async function cancelLeaveRequest() {
   revalidatePath("/", "layout");
 }
 
-/** One tap from a subteam lead, lead mentor or captain: excused, checked out at the time they asked. */
+/** One tap from a subteam lead, mentor or captain: excused, checked out at the time they asked. */
 export async function excuseMember(fd: FormData) {
   const user = await requireUser();
   const userId = Number(fd.get("user_id"));

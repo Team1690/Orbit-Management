@@ -7,6 +7,7 @@ import { requireStaff, requireUser, type Role } from "@/lib/auth";
 import { one, run, tx } from "@/lib/db";
 import { DATE_RE, EMAIL_RE, int, optStr, str, type FormState } from "@/lib/forms";
 import { MACHINES, SUBTEAMS, createInvite, isMachineLevel, normalizeSubteam, setMachineTags, setMentorSubteams, setTeams, type MachineTag } from "@/lib/members";
+import { removePhoto, savePhoto } from "@/lib/photos";
 import { appOrigin } from "@/lib/qr";
 import { readVisitTimes } from "@/lib/visits";
 
@@ -185,6 +186,22 @@ export async function updateMember(id: number, _: FormState, fd: FormData): Prom
   if (!active) await run("DELETE FROM sessions WHERE user_id = ?", id);
   revalidatePath("/", "layout");
   redirect(`/members/${id}`);
+}
+
+/** A member's profile picture, already cropped and shrunk to a small JPEG by the browser (photo-editor.tsx). */
+export async function saveMemberPhoto(id: number, fd: FormData): Promise<FormState> {
+  const me = await requireStaff();
+  const file = fd.get("photo");
+  if (!(file instanceof File) || !(await one("SELECT 1 FROM users WHERE id = ?", id))) return { error: "Pick a picture first." };
+  if (!(await savePhoto(id, new Uint8Array(await file.arrayBuffer()), me.id))) return { error: "Couldn't use that picture. Try another one." };
+  revalidatePath("/", "layout");
+  return undefined;
+}
+
+export async function removeMemberPhoto(id: number) {
+  await requireStaff();
+  await removePhoto(id);
+  revalidatePath("/", "layout");
 }
 
 /** Members can edit their own contact details; the rest is managed by captains. */

@@ -143,7 +143,7 @@ export async function skipMentorSlot(fd: FormData) {
 
 /**
  * A visit period: from one date to another, on the weekdays picked, arriving and leaving at the same
- * times, helping one team (or all subteams). Shows on the Mentors page and in the Calendar.
+ * times, helping one team (or all subteams). Shows in the Calendar.
  */
 export async function addMentorPeriod(_: FormState, fd: FormData): Promise<FormState> {
   const me = await requireMentor();
@@ -181,7 +181,7 @@ export async function addMentorPeriod(_: FormState, fd: FormData): Promise<FormS
     `Until ${fmtDate(end)}: ${periodDaysLabel(weekdays.join(","))} ${visitTimes(times)}, helping ${team ?? "all subteams"}${note ? ` · ${note}` : ""}.`,
   );
   revalidatePath("/", "layout");
-  return { message: "Added. Everyone can see it on the Mentors page and in the Calendar." };
+  return { message: "Added. Everyone can see it in the Calendar." };
 }
 
 export async function removeMentorPeriod(fd: FormData) {
@@ -279,7 +279,7 @@ export async function addMentorVisit(_: FormState, fd: FormData): Promise<FormSt
   );
   await notifyMentorScheduleChange(me, "is coming", date, `${visitTimes(times)}${note ? ` · ${note}` : ""}.`);
   revalidatePath("/", "layout");
-  return { message: "Added. Everyone can see it on the Mentors page and in the Calendar." };
+  return { message: "Added. Everyone can see it in the Calendar." };
 }
 
 export async function updateMentorVisit(changeId: number, _: FormState, fd: FormData): Promise<FormState> {

@@ -37,7 +37,7 @@ async function scheduleAudience(mentorId: number) {
 export async function notifyMentorScheduleChange(mentor: { id: number; name: string }, what: string, date: string, body: string) {
   const to = await scheduleAudience(mentor.id);
   const title = `${mentor.name} ${what} ${relativeDay(date).replace(/^(Today|Tomorrow)$/, (d) => d.toLowerCase())}`;
-  const sent = await pushToUsers(to, { title, body, url: "/mentors", tag: `mentor-plan-${mentor.id}-${date}` }).catch((err) => {
+  const sent = await pushToUsers(to, { title, body, url: `/calendar?view=day&date=${date}`, tag: `mentor-plan-${mentor.id}-${date}` }).catch((err) => {
     console.error("[orbit] mentor schedule push failed", err);
     return 0;
   });

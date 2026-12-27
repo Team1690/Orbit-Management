@@ -7,7 +7,7 @@ import { randomToken, sha256 } from "./password";
 export type Role = "member" | "captain" | "mentor";
 /**
  * lead_mentor: a mentor with the captains' Dashboard, Members and Hours (not Settings or Meetings).
- * subteam_lead: a member who can view their own subteam's attendance (see /subteam).
+ * subteam_lead: a member who can view their own subteam's attendance (see /subteam), like a mentor can.
  */
 export type SessionUser = { id: number; name: string; email: string; role: Role; lead_mentor: number; subteam_lead: number };
 
@@ -48,6 +48,11 @@ export async function requireCaptain(): Promise<SessionUser> {
 /** Captains and lead mentors: the Dashboard, Members, Meetings and Hours, editing included (not Settings). */
 export function isStaff(user: Pick<SessionUser, "role" | "lead_mentor"> | null | undefined) {
   return !!user && (user.role === "captain" || (user.role === "mentor" && !!user.lead_mentor));
+}
+
+/** Who has the My subteam page: subteam leads, and mentors who aren't lead mentors (those have the captains' pages). */
+export function viewsSubteam(user: Pick<SessionUser, "role" | "lead_mentor" | "subteam_lead">) {
+  return user.role === "mentor" ? !user.lead_mentor : user.role === "member" && !!user.subteam_lead;
 }
 
 /** Who can check themselves out: mentors, captains and lead mentors, and subteam leads. Members can't. */

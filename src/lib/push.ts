@@ -5,8 +5,24 @@ import { getSettings, setSetting } from "./settings";
 // Web Push: notifications on phones (installed app on iPhone, any browser on Android). Captains and
 // lead mentors get alerts (lead mentors can turn them off); members get RSVP reminders.
 
-/** silent: no sound or vibration where the browser allows it (Android, desktop; iPhones ignore it). */
-export type PushPayload = { title: string; body: string; url: string; tag?: string; silent?: boolean };
+/** A button on the notification (Android and computers; iPhones don't show any). It posts `body` to `post` without opening the app. */
+export type PushAction = { action: string; title: string; post: string; body: Record<string, string | number> };
+
+/**
+ * silent: no sound or vibration where the browser allows it (Android, desktop; iPhones ignore it).
+ * icon: a picture to show instead of the app's icon, a path in this app (iPhones always show the app's icon).
+ * ring: insistent, like an alarm: long vibration, stays until it's dealt with, and rings inside the app if it's open.
+ */
+export type PushPayload = {
+  title: string;
+  body: string;
+  url: string;
+  tag?: string;
+  silent?: boolean;
+  icon?: string | null;
+  ring?: boolean;
+  actions?: PushAction[];
+};
 
 async function vapidKeys() {
   const s = await getSettings();
@@ -54,8 +70,11 @@ export async function pushToCaptains(payload: PushPayload) {
   );
 }
 
-/** Sends to every device where these users turned on notifications. Returns how many got it. */
-export async function pushToUsers(userIds: number[], payload: PushPayload) {
+/**
+ * Sends to every device where these users turned on notifications. Returns how many got it.
+ * `ttl`: seconds a phone that's offline can still get it later (an hour, unless it's only worth getting now).
+ */
+export async function pushToUsers(userIds: number[], payload: PushPayload, { ttl = 3600 }: { ttl?: number } = {}) {
   if (userIds.length === 0) return 0;
   const subs = await all<{ endpoint: string; p256dh: string; auth: string }>(
     `SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE user_id IN (${userIds.map(() => "?").join(",")})`,
@@ -67,7 +86,7 @@ export async function pushToUsers(userIds: number[], payload: PushPayload) {
     subs.map(async (s) => {
       try {
         await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, JSON.stringify(payload), {
-          TTL: 3600,
+          TTL: ttl,
           urgency: "high",
           vapidDetails,
         });

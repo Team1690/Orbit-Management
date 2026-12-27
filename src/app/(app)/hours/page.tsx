@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { DownloadIcon } from "@/components/icons";
-import { Avatar, Card, Empty, PageHeader } from "@/components/ui";
+import { PersonAvatar } from "@/components/person-avatar";
+import { Card, Empty, PageHeader } from "@/components/ui";
 import { requireStaff } from "@/lib/auth";
 import { fmtDuration, fmtHours } from "@/lib/format";
 import { listStudents } from "@/lib/members";
@@ -105,7 +106,7 @@ export default async function HoursPage({ searchParams }: PageProps<"/hours">) {
                       <td className="text-slate-400 tabular-nums">{i + 1}</td>
                       <td>
                         <Link href={`/members/${m.id}`} className="flex items-center gap-2.5">
-                          <Avatar name={m.name} size={28} />
+                          <PersonAvatar id={m.id} name={m.name} size={28} />
                           <span className="min-w-0">
                             <span className="block truncate font-medium">{m.name}</span>
                             <span className="mt-1 block h-1.5 w-32 overflow-hidden rounded-full bg-slate-100 sm:w-48">

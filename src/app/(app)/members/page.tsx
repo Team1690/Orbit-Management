@@ -5,7 +5,8 @@ import { ClockIcon, CopyIcon, PlusIcon } from "@/components/icons";
 import { ExcuseButton, LeaveTag } from "@/components/leave-request";
 import { MachineBadges } from "@/components/member-fields";
 import { FILTER_FORM_CLASS, MemberFilterFields } from "@/components/member-filter";
-import { Avatar, Badge, Card, Empty, PageHeader } from "@/components/ui";
+import { PersonAvatar } from "@/components/person-avatar";
+import { Badge, Card, Empty, PageHeader } from "@/components/ui";
 import { summaryFor } from "@/lib/attendance";
 import { requireStaff } from "@/lib/auth";
 import { fmtHours, fmtTime, pct } from "@/lib/format";
@@ -116,7 +117,7 @@ export default async function MembersPage({ searchParams }: PageProps<"/members"
           <ul className="divide-y divide-slate-100">
             {askingToLeave.map((p) => (
               <li key={p.user_id} className="flex items-center gap-3 px-4 py-2.5 sm:px-5">
-                <Avatar name={p.name} size={32} />
+                <PersonAvatar id={p.user_id} name={p.name} size={32} />
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-sm font-medium text-slate-900">{p.name}</div>
                   <div className="text-xs text-slate-500">
@@ -167,7 +168,7 @@ export default async function MembersPage({ searchParams }: PageProps<"/members"
                       <td>
                         <div className="flex items-center justify-between gap-2">
                         <Link href={`/members/${m.id}`} className="flex min-w-0 items-center gap-3">
-                          <Avatar name={m.name} size={32} />
+                          <PersonAvatar id={m.id} name={m.name} size={32} />
                           <span className="min-w-0">
                             <span className="flex items-center gap-1.5 font-medium text-slate-900">
                               {m.name}

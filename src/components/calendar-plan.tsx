@@ -121,8 +121,8 @@ export async function CalendarPlan({ me }: { me: Member }) {
           <Card title="Visit period">
             <p className="mb-3 text-sm text-slate-600">
               Coming in for a stretch of days? Pick the dates, the days of the
-              week, your times and who you&apos;re helping. It shows on the
-              Mentors page and in the Calendar, and the captains hear about it.
+              week, your times and who you&apos;re helping. It shows in
+              the Calendar, and the captains hear about it.
             </p>
             {periods.length > 0 && (
               <PlanList>
