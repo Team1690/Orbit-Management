@@ -17,7 +17,7 @@ import { rsvpDetail } from "@/lib/late-by";
 import { audienceLabel, parseAudience } from "@/lib/audience";
 import { isWeekly, meetingWindow, meetingsBetween, type Meeting } from "@/lib/meetings";
 import { listMembers, type Member } from "@/lib/members";
-import { meetingMentors, mentorPlan, visitTimes, withoutClosingMentor } from "@/lib/mentors";
+import { meetingMentors, mentorPlan, needsClosingMentor, visitTimes, withoutClosingMentor } from "@/lib/mentors";
 import { currentPeriod, today } from "@/lib/periods";
 import { vapidPublicKey } from "@/lib/push";
 import { getSettings } from "@/lib/settings";
@@ -61,7 +61,7 @@ async function MeetingPanel({ meeting, members }: { meeting: Meeting; members: M
   const mentorRows = everyone.filter(([, e]) => e.mentor).sort(([a], [b]) => (members.get(a)?.name ?? "").localeCompare(members.get(b)?.name ?? ""));
   // At weekly meetings mentors go by the visits they planned: when they arrive and leave.
   const visiting = isWeekly(meeting) ? (await meetingMentors([meeting])).get(meeting.id)! : null;
-  const uncovered = !!visiting && !visiting.closing && now < end;
+  const uncovered = !!visiting && needsClosingMentor(meeting) && !visiting.closing && now < end;
   const by = (pred: (e: AttendanceEntry) => boolean) => rows.filter(([, e]) => pred(e)).map(([id]) => id);
 
   const coming = by((e) => e.rsvp?.response === "yes");
@@ -223,6 +223,7 @@ async function MeetingPanel({ meeting, members }: { meeting: Meeting; members: M
               {visiting.coming.length ? `Nobody stays until close (${fmtTime(end)}).` : "No mentor has a visit planned for this meeting."}
             </p>
           )}
+          {!uncovered && visiting.coming.length === 0 && <p className="text-sm text-slate-500">No mentor visits planned.</p>}
           <ul className="space-y-1.5">
             {visiting.coming.map((v) => {
               const e = mentorRows.find(([id]) => id === v.mentorId)?.[1];
@@ -329,7 +330,7 @@ export default async function DashboardPage({ searchParams }: PageProps<"/dashbo
     .filter((m): m is Meeting => !!m)
     .sort((a, b) => meetingWindow(a).start.getTime() - meetingWindow(b).start.getTime());
 
-  // This week's weekly meetings where no mentor stays until close.
+  // This week's weekly meetings that need a mentor until close and have none.
   const uncoveredIds = await withoutClosingMentor(notOver.filter((m) => m.date <= addDays(t, 7)));
   const uncovered = notOver.filter((m) => uncoveredIds.has(m.id));
 

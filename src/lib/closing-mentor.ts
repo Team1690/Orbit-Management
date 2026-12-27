@@ -1,12 +1,13 @@
 import { run } from "./db";
 import { fmtTime, relativeDay } from "./format";
 import { isWeekly, meetingWindow, meetingsBetween } from "./meetings";
-import { meetingMentors, visitTimes } from "./mentors";
+import { meetingMentors, needsClosingMentor, visitTimes } from "./mentors";
 import { pushToCaptains } from "./push";
 import { getSettings } from "./settings";
 import { addDays, localParts } from "./timeutil";
 
-// Every weekly meeting needs a mentor whose visit is marked "until close" (mentors.ts). One without is flagged red for
+// A weekly meeting needs a mentor whose visit is marked "until close", unless it ends before 16:00 on a Sunday to
+// Thursday (needsClosingMentor in mentors.ts). One without is flagged red for
 // captains and lead mentors wherever they see it, and `closing_alert_hours` before the start they get an
 // alert: in the app, and as a notification (lead mentors, if their captain alerts are on). If the last
 // mentor staying until close cancels after that, they get it right away; if one is found and cancels again,
@@ -30,7 +31,7 @@ export async function checkClosingMentors(now = new Date()) {
 
   for (const m of soon) {
     const { coming, closing } = mentors.get(m.id)!;
-    if (closing) {
+    if (closing || !needsClosingMentor(m)) {
       if (m.closing_alert_at) await run("UPDATE meetings SET closing_alert_at = NULL WHERE id = ?", m.id);
       continue;
     }

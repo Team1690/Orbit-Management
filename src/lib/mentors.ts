@@ -375,6 +375,12 @@ export const visitDuring = (v: { start: string; end: string }, m: Times) => v.st
 /** Whether the mentor closes the meeting: only a visit marked "until close" counts, not a leaving time at its end or later. */
 export const staysUntilClose = (v: VisitTimes, m: Times) => visitDuring(v, m) && v.untilClose;
 
+/** Sunday to Thursday, a weekly meeting that ends before this needs no mentor until close. */
+const CLOSING_NEEDED_FROM = "16:00";
+/** Whether a mentor should stay until this meeting closes: at weekly meetings, except those that end early on a Sunday to Thursday. */
+export const needsClosingMentor = (m: Pick<Meeting, "schedule_id" | "date" | "end_time">) =>
+  isWeekly(m) && (weekdayOf(m.date) > 4 || m.end_time >= CLOSING_NEEDED_FROM);
+
 export type MeetingMentors = {
   /** The mentors with a visit during the meeting, one entry each, by arrival. */
   coming: PlannedVisit[];
@@ -422,9 +428,9 @@ export async function visitsOfMentor(userId: number, meetings: Meeting[]) {
   return visits;
 }
 
-/** The weekly meetings among these that aren't over and where no mentor stays until close. Flagged red for captains and lead mentors, and for mentors in the Calendar. */
+/** The weekly meetings among these that aren't over and need a mentor until close, but have none. Flagged red for captains and lead mentors, and for mentors in the Calendar. */
 export async function withoutClosingMentor(meetings: Meeting[], now = new Date()) {
-  const upcoming = meetings.filter((m) => isWeekly(m) && !m.cancelled && meetingWindow(m).end > now);
+  const upcoming = meetings.filter((m) => needsClosingMentor(m) && !m.cancelled && meetingWindow(m).end > now);
   const mentors = await meetingMentors(upcoming);
   return new Set(upcoming.filter((m) => !mentors.get(m.id)!.closing).map((m) => m.id));
 }

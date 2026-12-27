@@ -81,7 +81,7 @@ export default async function SettingsPage() {
           </Field>
           <Field
             label="No mentor until close: alert (hours before)"
-            hint="A weekly meeting where no mentor's visit is marked Until close (a late leaving time doesn't count) is flagged red for captains and lead mentors, and for mentors in the Calendar. Captains and lead mentors also get an alert this long before it, or as soon as the last such mentor cancels. Not 22:00–07:00. 0 turns the alert off."
+            hint="A weekly meeting where no mentor's visit is marked Until close (a late leaving time doesn't count) is flagged red for captains and lead mentors, and for mentors in the Calendar. Meetings that end before 16:00 on Sunday to Thursday don't need one. Captains and lead mentors also get an alert this long before it, or as soon as the last such mentor cancels. Not 22:00–07:00. 0 turns the alert off."
           >
             <input name="closing_alert_hours" type="number" min={0} max={168} defaultValue={s.closing_alert_hours} className="input" />
           </Field>

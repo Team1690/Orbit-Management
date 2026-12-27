@@ -11,7 +11,7 @@ import { requireStaff } from "@/lib/auth";
 import { fmtDate, fmtTime, relativeDay } from "@/lib/format";
 import { APPLIES_LABEL, isWeekly, listSchedule, meetingWindow, meetingsBetween, rsvpsFor, seasonKindOn, slotDays, type Meeting } from "@/lib/meetings";
 import { listMembers } from "@/lib/members";
-import { meetingMentors } from "@/lib/mentors";
+import { meetingMentors, needsClosingMentor } from "@/lib/mentors";
 import { today } from "@/lib/periods";
 import { getSettings } from "@/lib/settings";
 import { runTick } from "@/lib/tick";
@@ -65,8 +65,8 @@ export default async function MeetingsPage({ searchParams }: PageProps<"/meeting
     return new Set(asked.filter((s) => extra.has(s.id) || inAudience(audience, audienceMember(s))).map((s) => s.id));
   };
   const mentors = await meetingMentors(upcoming.filter(isWeekly));
-  /** A weekly meeting where no mentor stays until it closes. */
-  const uncovered = (m: Meeting) => isWeekly(m) && !m.cancelled && !mentors.get(m.id)?.closing;
+  /** A weekly meeting that needs a mentor until close and has none. */
+  const uncovered = (m: Meeting) => needsClosingMentor(m) && !m.cancelled && !mentors.get(m.id)?.closing;
 
   const invited = new Map(upcoming.map((m) => [m.id, expected(m)]));
   const counts = new Map<number, { yes: number; late: number; no: number }>();
