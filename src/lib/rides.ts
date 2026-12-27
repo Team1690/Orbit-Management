@@ -1,6 +1,7 @@
 import { audienceMember, inAudience, parseAudience } from "./audience";
 import { all, run } from "./db";
 import { firstName, relativeDay } from "./format";
+import { canSee } from "./meeting-access";
 import { getMeeting, isWeekly, meetingWindow, type Meeting } from "./meetings";
 import { meetingMentors } from "./mentors";
 import { listMembers, type Member } from "./members";
@@ -9,6 +10,7 @@ import { pushToCaptains, pushToUsers, type PushPayload } from "./push";
 import { savedByDriver, savedSeats } from "./ride-signups";
 import { getSettings, tz } from "./settings";
 import { addDays, localParts, zonedToUtc } from "./timeutil";
+import { volunteeredMeetingIds } from "./volunteers";
 
 // Rides home. A meeting with rides on (meetings.rides, or copied from its weekly slot) asks every student
 // how they're getting home, one row per person in `rides`:
@@ -338,10 +340,11 @@ async function alertNoRide(m: Meeting, unsigned: NoRide[], waiting: Ride[], now:
   );
   const bySubteam = new Map<string, NoRide[]>();
   for (const p of people) if (p.subteam && p.role !== "mentor") bySubteam.set(p.subteam, [...(bySubteam.get(p.subteam) ?? []), p]);
+  // A closed meeting stays with the captains when the subteam's lead isn't invited themself.
+  const allLeads = (await listMembers()).filter((p) => p.role === "member" && p.subteam_lead);
   for (const [subteam, list] of bySubteam) {
-    const leads = (
-      await all<{ id: number }>("SELECT id FROM users WHERE active = 1 AND role = 'member' AND subteam_lead = 1 AND subteam = ?", subteam)
-    ).map((u) => u.id);
+    const leads: number[] = [];
+    for (const p of allLeads) if (p.subteam === subteam && canSee(m, p, await volunteeredMeetingIds(p.id))) leads.push(p.id);
     if (leads.length === 0) continue;
     await pushToUsers(leads, { title: `${subteam}: ${title(list.length)}`, body: message(list), url: ridesUrl(m.id), tag: `rides-missing-${m.id}-${subteam}` }).catch((err) =>
       console.error("[orbit] rides alert push to subteam leads failed", err),

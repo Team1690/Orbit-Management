@@ -29,7 +29,7 @@ export async function SubteamSection({ team: name, viewerId }: { team: string; v
   const team = students.filter((s) => onTeam(s, name));
   const teamIds = new Set(team.map((s) => s.id));
   const here = (await presentNow()).filter((p) => teamIds.has(p.user_id));
-  const { me, sees } = await meetingAccess(viewerId);
+  const { sees } = await meetingAccess(viewerId);
   const from = period.startDate < monthStart ? period.startDate : monthStart;
 
   // One attendance lookup for everything finished: the season's totals, the last 30 days' flags and the history.
@@ -43,10 +43,10 @@ export async function SubteamSection({ team: name, viewerId }: { team: string; v
   const season = totalsFrom(rows((d) => d >= period.startDate && d <= period.endDate));
   const month = totalsFrom(rows((d) => d >= monthStart));
 
-  /** The member's latest meetings this season, newest first; optional meetings only when they came. Mentors don't get the names of closed meetings they weren't invited to. */
+  /** The member's latest meetings this season, newest first; optional meetings only when they came. Without the names of closed meetings the viewer wasn't invited to. */
   const history = (id: number) =>
     finished
-      .filter((m) => m.date >= period.startDate && (me?.role !== "mentor" || sees(m)))
+      .filter((m) => m.date >= period.startDate && sees(m))
       .map((m) => ({ m, e: attendance.get(m.id)?.get(id) }))
       .filter((h): h is { m: Meeting; e: AttendanceEntry } => !!h.e && h.e.status !== "not_required")
       .reverse()

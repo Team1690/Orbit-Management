@@ -55,7 +55,7 @@ export async function SubteamNextMeeting({
 }: {
   /** A main subteam, or an extra team like Strategy. */
   team: string;
-  /** Who's looking: they aren't on the list themselves, and a mentor doesn't see a closed meeting they aren't invited to. */
+  /** Who's looking: a mentor isn't on the list themselves, and nobody sees a closed meeting they aren't invited to. */
   viewerId: number;
   title?: string;
   /** Students' names open their profile (MemberPopup has to be on the page). */
@@ -65,14 +65,14 @@ export async function SubteamNextMeeting({
 }) {
   const t = today();
   const now = new Date();
-  const { me, sees } = await meetingAccess(viewerId);
+  const { sees } = await meetingAccess(viewerId);
   const people = (await listMembers()).filter((p) => onTeam(p, team));
   const students = people.filter((p) => p.role !== "mentor");
   const mentors = people.filter((p) => p.role === "mentor" && p.id !== viewerId);
 
   // The next meeting with RSVPs that any of the team's students is expected at (or the one happening now).
   const upcoming = (await meetingsBetween(t, addDays(t, 14), false)).filter(
-    (m) => m.rsvp && meetingWindow(m).end > now && (me?.role !== "mentor" || sees(m)),
+    (m) => m.rsvp && meetingWindow(m).end > now && sees(m),
   );
   const attendance = await computeAttendance(
     upcoming,
