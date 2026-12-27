@@ -17,7 +17,7 @@ import { canCheckOutSelf, requireUser } from "@/lib/auth";
 import { firstName, fmtDate, fmtDay, fmtDuration, fmtHours, fmtTime, pct, relativeDay } from "@/lib/format";
 import { audienceLabel, parseAudience } from "@/lib/audience";
 import { meetingAccess } from "@/lib/meeting-access";
-import { isClosed, isWeekly, meetingWindow, meetingsBetween, openRsvpMeetings, rsvpDeadline, rsvpsFor, type Meeting } from "@/lib/meetings";
+import { isClosed, isWeekly, meetingWindow, meetingsBetween, openRsvpMeetings, rsvpDeadline, rsvpsFor, showsOpen, type Meeting } from "@/lib/meetings";
 import { periodTotals } from "@/lib/mentor-attendance";
 import { mentorPlan, visitTimes, visitsOfMentor, withoutClosingMentor } from "@/lib/mentors";
 import { currentPeriod, thisWeek, today } from "@/lib/periods";
@@ -77,6 +77,8 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
     : soon.filter(
         (m) => !!m.open_to_all && !forMe(m) && meetingWindow(m).start > new Date() && !volunteerRequests.some((r) => r.meeting.id === m.id),
       );
+  /** Weekly ones can be most days: the next 3 and a link to the rest. */
+  const openLater = openToMe.filter(isWeekly).slice(3);
 
   const past = mentor
     ? []
@@ -88,7 +90,9 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
   const visits = await recentVisits(user.id, 5);
 
   // Today's meeting with rides home: how this person is getting home (not asked of those who can't come).
-  const rideMeeting = (await rideMeetings()).find((m) => m.date === t && (user.role === "captain" || expected(m) || !!m.open_to_all));
+  const rideMeeting = (await rideMeetings()).find(
+    (m) => m.date === t && (user.role === "captain" || expected(m) || (!!m.open_to_all && !(mentor && isWeekly(m)))),
+  );
   const rideNotComing = rideMeeting ? (await rsvpsFor([rideMeeting.id])).some((r) => r.user_id === user.id && r.response === "no") : true;
   const rides = rideMeeting && !rideNotComing ? await ridesFor(rideMeeting.id) : [];
   const myRide = rideSummary(
@@ -259,7 +263,7 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
       {openToMe.length > 0 && (
         <Card title="Open to everyone" className="border-emerald-200">
           <ul className="divide-y divide-slate-100">
-            {openToMe.map((m) => {
+            {openToMe.filter((m) => !openLater.includes(m)).map((m) => {
               const { start, end } = meetingWindow(m);
               return (
                 <li key={m.id} className="py-2.5 text-sm first:pt-0 last:pb-0">
@@ -276,6 +280,11 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
               );
             })}
           </ul>
+          {openLater.length > 0 && (
+            <Link href="/calendar" className="link mt-2 inline-block text-sm">
+              {openLater.length} more in the next two weeks, in the Calendar
+            </Link>
+          )}
         </Card>
       )}
 
@@ -359,7 +368,7 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
                     <div className="flex flex-wrap items-center gap-1.5 text-sm font-medium">
                       {m.title}
                       {forWho && <Badge tone="blue">For: {forWho}</Badge>}
-                      {mentor ? isClosed(m) && <Badge tone="red">Closed</Badge> : !!m.open_to_all && <Badge tone="green">Open</Badge>}
+                      {mentor ? isClosed(m) && <Badge tone="red">Closed</Badge> : showsOpen(m) && <Badge tone="green">Open</Badge>}
                       {uncovered.has(m.id) && <Badge tone="red">No mentor until close</Badge>}
                     </div>
                     <div className="text-xs text-slate-500">

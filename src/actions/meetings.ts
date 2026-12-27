@@ -166,8 +166,6 @@ export async function updateMeeting(id: number, _: FormState, fd: FormData): Pro
   if (audience === undefined) {
     return { error: "There's no season week with main subteams on that day, so no subteam(s) of the week. Pick teams or people instead, or set the week's in the Calendar." };
   }
-  // A weekly meeting for the whole team is everyone's already (isClosed): nothing to open, and no FYI about it.
-  const openToAll = !oneOff && audience === null ? !!current.open_to_all : m.openToAll;
   // A meeting whose weekly slot was deleted still counts in its season week.
   const weekNames = !oneOff || current.base_title !== null;
   const named = weekNames ? await weeklyTitle(current, fd) : { title: m.title, base: null, own: false };
@@ -195,7 +193,7 @@ export async function updateMeeting(id: number, _: FormState, fd: FormData): Pro
     m.end,
     m.mandatory,
     m.rsvp,
-    openToAll,
+    m.openToAll,
     oneOff && m.noCheckin,
     m.rides,
     m.notes,
@@ -219,7 +217,7 @@ export async function updateMeeting(id: number, _: FormState, fd: FormData): Pro
   // Volunteer slots added to a meeting that hasn't asked yet go out now.
   if (v?.slots.length) await sendVolunteerAsks().catch((err) => console.error("[orbit] volunteer requests failed", err));
   // A meeting just made open sends its FYI now.
-  if (openToAll) await sendOpenMeetingFyi().catch((err) => console.error("[orbit] open meeting FYI failed", err));
+  if (m.openToAll) await sendOpenMeetingFyi().catch((err) => console.error("[orbit] open meeting FYI failed", err));
   revalidatePath("/", "layout");
   return { message: "Saved." };
 }
@@ -319,7 +317,7 @@ export async function addScheduleRule(_: FormState, fd: FormData): Promise<FormS
   if (reminderHours === "invalid") return { error: REMINDER_ERROR };
   const audience = readAudience(fd, AUDIENCE_TEAMS, canBeForWeek({ applies, weekday }));
   const { id } = await run(
-    "INSERT INTO schedule (weekday, start_date, end_date, start_time, end_time, title, applies, audience, reminder_hours, rides) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+    "INSERT INTO schedule (weekday, start_date, end_date, start_time, end_time, title, applies, audience, reminder_hours, rides, open_to_all) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
     weekday,
     first,
     last,
@@ -330,6 +328,7 @@ export async function addScheduleRule(_: FormState, fd: FormData): Promise<FormS
     audience,
     reminderHours,
     bool(fd, "rides"),
+    !bool(fd, "closed"),
   );
   await ensureScheduledMeetings();
   revalidatePath("/", "layout");
@@ -379,16 +378,20 @@ async function weekSlotMessage(done: string, id: number) {
     .join(" ");
 }
 
-/** Changes who a weekly slot is for, including its meetings from today on. */
+/** Changes who a weekly slot is for and whether it's closed, including its meetings from today on. */
 export async function setScheduleAudience(id: number, _: FormState, fd: FormData): Promise<FormState> {
   await requireStaff();
   const slot = await one<ScheduleRule>("SELECT * FROM schedule WHERE id = ? AND active = 1", id);
   if (!slot) return { error: "This slot was removed." };
   const audience = readAudience(fd, AUDIENCE_TEAMS, canBeForWeek(slot));
+  const open = !bool(fd, "closed");
   // To or from the subteams of the week, meetings can come and go as well.
   const weeks = [slot.audience, audience].some((a) => parseAudience(a)?.week);
   await tx(async () => {
-    await run("UPDATE schedule SET audience = ? WHERE id = ?", audience, id);
+    await run("UPDATE schedule SET audience = ?, open_to_all = ? WHERE id = ?", audience, open, id);
+    // Like the ones an open slot creates, they don't send an FYI.
+    await run("UPDATE meetings SET open_to_all = ? WHERE schedule_id = ? AND date >= ?", open, id, today());
+    if (open) await run("UPDATE meetings SET fyi_sent_at = ? WHERE schedule_id = ? AND date >= ? AND fyi_sent_at IS NULL", new Date().toISOString(), id, today());
     if (weeks) await syncWeekSubteams({ ...slot, audience });
     else await run("UPDATE meetings SET audience = ? WHERE schedule_id = ? AND date >= ?", audience, id, today());
   });

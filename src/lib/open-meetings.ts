@@ -11,7 +11,8 @@ import { askable, openSpots, slotsFor, volunteersFor } from "./volunteers";
 // It is quiet (no sound) for people who aren't expected, where the phone allows it. People who are
 // expected and will get "Will you come?" (a meeting with RSVPs), or who will get a volunteer
 // request, skip the FYI so nobody gets two notifications for one meeting. Sent once per meeting,
-// claimed in meetings.fyi_sent_at; called on creation, on edit and every minute.
+// claimed in meetings.fyi_sent_at; called on creation, on edit and every minute. Meetings of an open weekly
+// or daily slot don't send one (their fyi_sent_at is set from the start), only a closed one opened by hand.
 
 export async function sendOpenMeetingFyi(now = new Date()) {
   const due = await all<Meeting>("SELECT * FROM meetings WHERE open_to_all = 1 AND fyi_sent_at IS NULL AND cancelled = 0 AND date >= ?", today());

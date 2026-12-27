@@ -600,6 +600,15 @@ const MIGRATIONS: string[] = [
   `
   UPDATE schedule SET generated_until = to_char(generated_until::date - 1, 'YYYY-MM-DD') WHERE generated_until IS NOT NULL AND end_date IS NULL;
   `,
+
+  // 30: weekly and daily slots are open or closed too, copied to their meetings, so open_to_all alone says it for
+  // every meeting. Until now a weekly one was closed when it was for some teams only: they all stay as they were.
+  `
+  ALTER TABLE schedule ADD COLUMN open_to_all INTEGER NOT NULL DEFAULT 1;
+  UPDATE schedule SET open_to_all = 0 WHERE audience IS NOT NULL;
+  UPDATE meetings SET open_to_all = 1, fyi_sent_at = COALESCE(fyi_sent_at, to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
+   WHERE open_to_all = 0 AND audience IS NULL AND (schedule_id IS NOT NULL OR base_title IS NOT NULL);
+  `,
 ];
 
 /** Lock id shared by every app instance, so only one of them migrates at a time. */

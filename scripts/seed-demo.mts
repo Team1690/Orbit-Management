@@ -245,6 +245,8 @@ await db.transaction(async (q) => {
     }
   }
   await q.query("UPDATE schedule SET generated_until = $1", [addDays(today, 21)]);
+  // Weekly meetings are open, like their slots, and don't send an FYI.
+  await q.query("UPDATE meetings SET open_to_all = 1, fyi_sent_at = $1 WHERE schedule_id IS NOT NULL", [iso(now)]);
 
   // Next week has a name, which its weekly meetings get too (see src/lib/season-weeks.ts).
   const nextSunday = addDays(today, 7 - weekdayOf(today));

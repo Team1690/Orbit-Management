@@ -5,6 +5,7 @@ import { notFound } from "next/navigation";
 import { deleteMeeting, setAttendance, setCancelled, setMemberRsvp, updateMeeting } from "@/actions/meetings";
 import { AudiencePicker } from "@/components/audience-picker";
 import { ActionForm, AutoRefresh, AutoSubmitSelect, ConfirmButton, Reveal, SubmitButton } from "@/components/client";
+import { ClosedField } from "@/components/closed-field";
 import { MonitorIcon } from "@/components/icons";
 import { FILTER_FORM_CLASS, MemberFilterFields } from "@/components/member-filter";
 import { MyVisitAt } from "@/components/mentor-visits";
@@ -14,7 +15,7 @@ import { audienceLabel, parseAudience } from "@/lib/audience";
 import { requireStaff } from "@/lib/auth";
 import { fmtDate, fmtDateTime, fmtTime, minutesLate } from "@/lib/format";
 import { LATE_BY_OPTIONS, lateByLabel } from "@/lib/late-by";
-import { getMeeting, isClosed, isWeekly, meetingWindow } from "@/lib/meetings";
+import { getMeeting, isClosed, isWeekly, meetingWindow, showsOpen } from "@/lib/meetings";
 import { matchesFilter, param, rank, readMemberFilter } from "@/lib/member-filter";
 import { GRADES, SUBTEAMS, listMembers } from "@/lib/members";
 import { mentorPlan, visitTimes, withoutClosingMentor } from "@/lib/mentors";
@@ -150,7 +151,8 @@ export default async function MeetingPage({ params, searchParams }: PageProps<"/
             {uncovered ? <Badge tone="red">No mentor until close</Badge> : null}
             {!meeting.mandatory ? <Badge>Optional</Badge> : null}
             {!meeting.rsvp ? <Badge>No RSVP</Badge> : null}
-            {meeting.open_to_all ? <Badge tone="green">Open to everyone</Badge> : null}
+            {showsOpen(meeting) ? <Badge tone="green">Open to everyone</Badge> : null}
+            {isClosed(meeting) ? <Badge>Closed</Badge> : null}
             {meeting.no_checkin ? <Badge tone="purple">No check-in: RSVPs count</Badge> : null}
             {meeting.rides ? <Badge>Rides home</Badge> : null}
             <Badge tone="blue">
@@ -464,13 +466,7 @@ export default async function MeetingPage({ params, searchParams }: PageProps<"/
                 </span>
               </label>
               )}
-              <label className="col-span-2 flex items-start gap-2 text-sm">
-                <input type="checkbox" name="closed" defaultChecked={isClosed(meeting)} className="mt-0.5 size-4" />
-                <span>
-                  Closed meeting
-                  <span className="block text-xs text-slate-500">Only the people invited see it. Unticked (the default), everyone sees it on their home screen and gets an FYI notification, quiet for those not invited.</span>
-                </span>
-              </label>
+              <ClosedField kind={weekly ? "weekly" : "one-off"} closed={isClosed(meeting)} className="col-span-2" />
               <label className="col-span-2 flex items-start gap-2 text-sm">
                 <input type="checkbox" name="rides" defaultChecked={!!meeting.rides} className="mt-0.5 size-4" />
                 <span>

@@ -3,13 +3,14 @@ import Link from "next/link";
 import { createMeeting, deleteScheduleRule, setScheduleAudience, setScheduleRides } from "@/actions/meetings";
 import { AudiencePicker } from "@/components/audience-picker";
 import { ActionForm, ConfirmButton, Reveal, SubmitButton } from "@/components/client";
+import { ClosedField } from "@/components/closed-field";
 import { SlotForm } from "@/components/slot-form";
 import { Badge, Card, Empty, Field, PageHeader } from "@/components/ui";
 import { computeAttendance } from "@/lib/attendance";
 import { audienceLabel, audienceMember, inAudience, parseAudience, slotAudienceLabel } from "@/lib/audience";
 import { requireStaff } from "@/lib/auth";
 import { fmtDate, fmtTime, relativeDay } from "@/lib/format";
-import { APPLIES_LABEL, isWeekly, listSchedule, meetingWindow, meetingsBetween, rsvpsFor, seasonKindOn, slotDays, type Meeting } from "@/lib/meetings";
+import { APPLIES_LABEL, isClosed, isWeekly, listSchedule, meetingWindow, meetingsBetween, rsvpsFor, seasonKindOn, showsOpen, slotDays, type Meeting } from "@/lib/meetings";
 import { listMembers } from "@/lib/members";
 import { meetingMentors, needsClosingMentor } from "@/lib/mentors";
 import { today } from "@/lib/periods";
@@ -29,7 +30,8 @@ function MeetingFlags({ m }: { m: Meeting }) {
       {m.cancelled ? <Badge tone="red">Cancelled</Badge> : null}
       {!m.mandatory ? <Badge>Optional</Badge> : null}
       {!m.rsvp ? <Badge>No RSVP</Badge> : null}
-      {m.open_to_all ? <Badge tone="green">Open</Badge> : null}
+      {showsOpen(m) ? <Badge tone="green">Open</Badge> : null}
+      {isClosed(m) ? <Badge>Closed</Badge> : null}
       {m.no_checkin ? <Badge tone="purple">No check-in</Badge> : null}
       {m.rides ? <Badge>Rides</Badge> : null}
       {forWho ? <Badge tone="blue">For: {forWho}</Badge> : null}
@@ -213,14 +215,15 @@ export default async function MeetingsPage({ searchParams }: PageProps<"/meeting
                         {applies === "daily" ? "Every day between two dates" : APPLIES_LABEL[applies]}
                         {!active && <span className="font-normal tracking-normal normal-case">(not running now)</span>}
                       </div>
-                      <ul className={`divide-y divide-slate-100 ${active ? "" : "opacity-60"}`}>
+                      <ul className="divide-y divide-slate-100">
                         {rules.map((r) => (
                           <li key={r.id} className="py-2 text-sm">
-                            <div className="flex items-center justify-between gap-2">
+                            <div className={`flex items-center justify-between gap-2 ${active ? "" : "opacity-60"}`}>
                               <span>
                                 <span className="font-medium">{r.weekday === null ? `Every ${slotDays(r)}` : slotDays(r)}</span> {r.start_time}–{r.end_time}
                                 <span className="block text-xs text-slate-500">
                                   {r.title} · {slotAudienceLabel(parseAudience(r.audience)) ?? "Whole team"}
+                                  {!r.open_to_all ? " · Closed" : r.audience ? " · Open to everyone" : ""}
                                   {r.rides ? " · Rides" : ""}
                                 </span>
                               </span>
@@ -243,9 +246,10 @@ export default async function MeetingsPage({ searchParams }: PageProps<"/meeting
                               </form>
                               </div>
                             </div>
-                            <Reveal label="Change who comes" className="mt-1 text-xs font-medium text-brand-700 hover:underline">
+                            <Reveal label="Change who comes, open or closed" className="mt-1 text-xs font-medium text-brand-700 hover:underline">
                               <ActionForm action={setScheduleAudience.bind(null, r.id)} className="mt-2 space-y-2 rounded-xl bg-slate-50 p-3">
                                 <AudiencePicker students={students} selected={parseAudience(r.audience)} week={r.applies === "in_season" || r.weekday === null} />
+                                <ClosedField kind="slot" closed={!r.open_to_all} />
                                 <p className="text-xs text-slate-500">Also applies to this slot&apos;s meetings from today on.</p>
                                 <SubmitButton className="btn btn-secondary btn-sm">Save</SubmitButton>
                               </ActionForm>
@@ -300,13 +304,7 @@ export default async function MeetingsPage({ searchParams }: PageProps<"/meeting
                     </span>
                   </span>
                 </label>
-                <label className="col-span-2 flex items-start gap-2 text-sm">
-                  <input type="checkbox" name="closed" className="mt-0.5 size-4" />
-                  <span>
-                    Closed meeting
-                    <span className="block text-xs text-slate-500">Only the people invited see it. Unticked (the default), everyone sees it on their home screen and gets an FYI notification, quiet for those not invited.</span>
-                  </span>
-                </label>
+                <ClosedField kind="one-off" className="col-span-2" />
                 <label className="col-span-2 flex items-start gap-2 text-sm">
                   <input type="checkbox" name="rides" className="mt-0.5 size-4" />
                   <span>

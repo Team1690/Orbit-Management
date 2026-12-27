@@ -31,8 +31,7 @@ export async function seasonWeekOn(date: string): Promise<SeasonWeek | undefined
  */
 export async function nameWeekMeetings() {
   const covered = "EXISTS (SELECT 1 FROM season_weeks w WHERE meetings.date BETWEEN w.start_date AND w.end_date)";
-  // As isClosed in meetings.ts: a weekly meeting for some teams only, not marked open.
-  const open = "(open_to_all = 1 OR audience IS NULL)";
+  const open = "open_to_all = 1";
   await tx(async () => {
     await run(`UPDATE meetings SET title = base_title, base_title = NULL WHERE base_title IS NOT NULL AND (cancelled = 1 OR NOT ${open} OR NOT ${covered})`);
     await run(`UPDATE meetings SET own_title = 0 WHERE own_title = 1 AND NOT ${covered}`);

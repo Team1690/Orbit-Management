@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import { addScheduleRule } from "@/actions/meetings";
 import { AudiencePicker } from "@/components/audience-picker";
 import { ActionForm, SubmitButton } from "@/components/client";
+import { ClosedField } from "@/components/closed-field";
 import { TimeInput, useFormReset } from "@/components/time-input";
 import { Field } from "@/components/ui";
 
@@ -79,6 +80,7 @@ export function SlotForm({ students, daily = false, date, today }: { students: {
       <Field label="Reminder (hours before)" className="col-span-2" hint="Notifies everyone invited, except those who said they can't come. Leave empty for no reminder.">
         <input name="reminder_hours" type="number" min={1} max={168} placeholder="e.g. 2" className="input" />
       </Field>
+      <ClosedField kind="slot" className="col-span-2" />
       <label className="col-span-2 flex items-start gap-2 text-sm">
         <input type="checkbox" name="rides" className="mt-0.5 size-4" />
         <span>

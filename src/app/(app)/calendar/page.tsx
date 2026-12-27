@@ -28,6 +28,7 @@ import { fmtDate } from "@/lib/format";
 import { meetingAccess } from "@/lib/meeting-access";
 import {
   isClosed,
+  showsOpen,
   isWeekly,
   meetingsBetween,
   rsvpsFor,
@@ -141,7 +142,7 @@ function addMeetingHref(date: string) {
 function tone(m: Meeting, uncovered: boolean) {
   if (m.cancelled) return "bg-slate-100 text-slate-400 line-through";
   if (uncovered) return "bg-rose-100 text-rose-800";
-  if (m.open_to_all) return "bg-emerald-50 text-emerald-800";
+  if (showsOpen(m)) return "bg-emerald-50 text-emerald-800";
   if (!m.mandatory) return "bg-slate-100 text-slate-700";
   return "bg-brand-50 text-brand-800";
 }
@@ -900,7 +901,7 @@ function DayMeeting({
       <div className="mt-2 flex flex-wrap gap-1.5">
         {m.cancelled ? <Badge tone="red">Cancelled</Badge> : null}
         {uncovered ? <Badge tone="red">No mentor until close</Badge> : null}
-        {m.open_to_all ? <Badge tone="green">Open to everyone</Badge> : null}
+        {showsOpen(m) ? <Badge tone="green">Open to everyone</Badge> : null}
         {!m.mandatory ? <Badge>Optional</Badge> : null}
         {volunteered ? <Badge tone="purple">You volunteered</Badge> : null}
         <Badge tone="blue">For {audience ?? "the whole team"}</Badge>

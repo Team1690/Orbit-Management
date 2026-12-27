@@ -234,7 +234,7 @@ export default async function RidesPage({ searchParams }: PageProps<"/rides">) {
   // Captains and lead mentors see every rides meeting; everyone else the ones they're invited to or open ones.
   // Mentors see the weekly ones they planned a visit during, and the Info center every one that isn't closed.
   const meetings = withRides.filter((x) =>
-    info ? !isClosed(x) : staff || !!x.open_to_all || signedUp.has(x.id) || (visits && isWeekly(x) ? sees(x) && visits.has(x.id) : invited(x)),
+    info ? !isClosed(x) : staff || signedUp.has(x.id) || (visits && isWeekly(x) ? sees(x) && visits.has(x.id) : !!x.open_to_all || invited(x)),
   );
 
   if (meetings.length === 0) {

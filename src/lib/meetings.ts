@@ -69,6 +69,8 @@ export type ScheduleRule = {
   reminder_hours: number | null;
   /** Copied to each meeting the slot creates: rides home sign-up. */
   rides: number;
+  /** Copied to each meeting the slot creates: 0 = closed. */
+  open_to_all: number;
 };
 
 export const APPLIES_LABEL: Record<SlotApplies, string> = {
@@ -108,12 +110,14 @@ export function isWeekly(m: Pick<Meeting, "schedule_id">) {
   return m.schedule_id !== null;
 }
 
-/**
- * Closed: only the people invited see it. One-off meetings are closed when they're marked so; weekly ones when
- * they're for some teams only (a weekly meeting for the whole team is everyone's, and has no mark of its own).
- */
-export function isClosed(m: Pick<Meeting, "open_to_all" | "schedule_id" | "audience">) {
-  return !m.open_to_all && (!isWeekly(m) || parseAudience(m.audience) !== null);
+/** Closed: only the people invited see it. */
+export function isClosed(m: Pick<Meeting, "open_to_all">) {
+  return !m.open_to_all;
+}
+
+/** Whether to call a meeting open: not a weekly one for the whole team, which everyone comes to anyway. */
+export function showsOpen(m: Pick<Meeting, "open_to_all" | "schedule_id" | "audience">) {
+  return !!m.open_to_all && !(isWeekly(m) && parseAudience(m.audience) === null);
 }
 
 export function meetingWindow(m: Pick<Meeting, "date" | "start_time" | "end_time">) {
@@ -330,14 +334,16 @@ export async function ensureScheduledMeetings(now = new Date()) {
           if ((forWeeks ? start : end) > now) meetings.push({ date, audience });
         }
         if (meetings.length) {
+          // Open ones don't send an FYI: a season of them would send dozens at once.
           await run(
-            `INSERT INTO meetings (title, date, start_time, end_time, mandatory, rsvp, schedule_id, audience, reminder_hours, rides)
-             SELECT s.title, d.date, s.start_time, s.end_time, 1, 1, s.id, d.audience, s.reminder_hours, s.rides
+            `INSERT INTO meetings (title, date, start_time, end_time, mandatory, rsvp, schedule_id, audience, reminder_hours, rides, open_to_all, fyi_sent_at)
+             SELECT s.title, d.date, s.start_time, s.end_time, 1, 1, s.id, d.audience, s.reminder_hours, s.rides, s.open_to_all, CASE WHEN s.open_to_all = 1 THEN ?::text END
                FROM schedule s, json_to_recordset(?::json) AS d(date text, audience text)
               WHERE s.id = ?
                 AND NOT EXISTS (SELECT 1 FROM meetings m WHERE m.schedule_id = s.id AND m.date = d.date)
                 AND NOT EXISTS (SELECT 1 FROM schedule_skips k WHERE k.schedule_id = s.id AND k.date = d.date)
               ORDER BY d.date`,
+            now.toISOString(),
             JSON.stringify(meetings),
             id,
           );
