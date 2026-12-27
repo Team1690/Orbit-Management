@@ -100,11 +100,12 @@ export async function cancelSignup() {
   redirect("/join/waiting");
 }
 
+/** Captains and lead mentors, for every role. */
 export async function approve(id: number, _: FormState, fd: FormData): Promise<FormState> {
   const me = await requireStaff();
   const role = str(fd, "role");
   if (!isRoleChoice(role)) return { error: "Pick a role." };
-  const result = await approveSignup(id, role, me);
+  const result = await approveSignup(id, role);
   revalidatePath("/", "layout");
   if ("error" in result) return result;
   after(() => notifyApproved(result.id, me.name).catch((err) => console.error("[orbit] approval notification failed", err)));

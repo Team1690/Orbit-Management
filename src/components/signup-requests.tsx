@@ -1,7 +1,6 @@
 import { approve, createJoinLink, decline, turnOffJoinLink } from "@/actions/signups";
-import type { SessionUser } from "@/lib/auth";
 import { fmtDate, fmtDateTime } from "@/lib/format";
-import { ROLE_CHOICES, canApproveRole, isMentorChoice, roleChoiceLabel } from "@/lib/roles";
+import { ROLE_CHOICES, isMentorChoice, roleChoiceLabel } from "@/lib/roles";
 import { waitingSignups } from "@/lib/signups";
 import { ActionForm, ConfirmButton, CopyField, ShareButton, SubmitButton } from "./client";
 import { Dialog, DialogButton } from "./dialog";
@@ -19,10 +18,9 @@ function Detail({ label, value, wide }: { label: string; value: string | number 
   );
 }
 
-function RequestDialog({ request: s, me, id }: { request: Request; me: SessionUser; id: string }) {
+function RequestDialog({ request: s, id }: { request: Request; id: string }) {
   const d = s.details;
   const mentor = isMentorChoice(s.role);
-  const allowed = canApproveRole(me, s.role);
   return (
     <Dialog id={id} label={s.name}>
       <h2 className="pr-8 text-lg font-bold text-slate-900">{s.name}</h2>
@@ -49,24 +47,20 @@ function RequestDialog({ request: s, me, id }: { request: Request; me: SessionUs
         <Detail label="Allergies / medical notes" value={d.medical_notes} wide />
       </dl>
       <div className="mt-4 space-y-3 border-t border-slate-100 pt-4">
-        {allowed ? (
-          <ActionForm action={approve.bind(null, s.id)} className="space-y-3">
-            <Field label="Role" hint="What they asked for. Change it if it's wrong. Approve only people you know.">
-              <select name="role" defaultValue={s.role} className="input">
-                {ROLE_CHOICES.filter((r) => canApproveRole(me, r.value)).map((r) => (
-                  <option key={r.value} value={r.value}>
-                    {r.label}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <SubmitButton className="btn btn-primary w-full" pendingText="Approving…">
-              Approve
-            </SubmitButton>
-          </ActionForm>
-        ) : (
-          <p className="text-sm text-slate-600">Only a captain can approve a {roleChoiceLabel(s.role).toLowerCase()}.</p>
-        )}
+        <ActionForm action={approve.bind(null, s.id)} className="space-y-3">
+          <Field label="Role" hint="What they asked for. Change it if it's wrong. Approve only people you know.">
+            <select name="role" defaultValue={s.role} className="input">
+              {ROLE_CHOICES.map((r) => (
+                <option key={r.value} value={r.value}>
+                  {r.label}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <SubmitButton className="btn btn-primary w-full" pendingText="Approving…">
+            Approve
+          </SubmitButton>
+        </ActionForm>
         <form action={decline.bind(null, s.id)}>
           <ConfirmButton message={`Decline ${s.name}? Everything they filled in is deleted.`} className="btn btn-ghost btn-sm w-full">
             Decline
@@ -78,7 +72,7 @@ function RequestDialog({ request: s, me, id }: { request: Request; me: SessionUs
 }
 
 /** People who signed up with the team's link: tap one to see their details, or approve them right away. Nothing when nobody waits. */
-export async function SignupRequests({ me }: { me: SessionUser }) {
+export async function SignupRequests() {
   const requests = await waitingSignups();
   if (requests.length === 0) return null;
   return (
@@ -101,17 +95,13 @@ export async function SignupRequests({ me }: { me: SessionUser }) {
                   <span className="block text-xs font-medium text-brand-700">See details</span>
                 </span>
               </DialogButton>
-              {canApproveRole(me, s.role) ? (
-                <ActionForm action={approve.bind(null, s.id)} className="max-w-48 shrink-0 text-right">
-                  <input type="hidden" name="role" value={s.role} />
-                  <SubmitButton className="btn btn-primary btn-sm" pendingText="…">
-                    Approve
-                  </SubmitButton>
-                </ActionForm>
-              ) : (
-                <span className="shrink-0 text-xs text-slate-500">Needs a captain</span>
-              )}
-              <RequestDialog request={s} me={me} id={dialog} />
+              <ActionForm action={approve.bind(null, s.id)} className="max-w-48 shrink-0 text-right">
+                <input type="hidden" name="role" value={s.role} />
+                <SubmitButton className="btn btn-primary btn-sm" pendingText="…">
+                  Approve
+                </SubmitButton>
+              </ActionForm>
+              <RequestDialog request={s} id={dialog} />
             </li>
           );
         })}

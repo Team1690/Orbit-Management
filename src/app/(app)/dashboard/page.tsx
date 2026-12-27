@@ -383,7 +383,7 @@ export default async function DashboardPage({ searchParams }: PageProps<"/dashbo
         </Banner>
       )}
 
-      <SignupRequests me={me} />
+      <SignupRequests />
 
       {uncovered.length > 0 && (
         <Banner tone="red">

@@ -26,11 +26,3 @@ export function roleFields(choice: RoleChoice): RoleFields {
     subteamLead: choice === "subteam_lead",
   };
 }
-
-/**
- * Whether this captain or lead mentor can let someone in with that role. Captains and lead mentors run the team's
- * data, so only a captain adds more of them (a lead mentor could otherwise make themselves a captain).
- */
-export function canApproveRole(me: { role: Role }, choice: RoleChoice) {
-  return me.role === "captain" || (choice !== "captain" && choice !== "lead_mentor");
-}

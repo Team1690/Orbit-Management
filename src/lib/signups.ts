@@ -1,11 +1,11 @@
 import { cache } from "react";
-import { saveSession, sessionToken, setSessionToken, type SessionUser } from "./auth";
+import { saveSession, sessionToken, setSessionToken } from "./auth";
 import { all, one, run, tx } from "./db";
 import { firstName } from "./format";
 import { setMentorSubteams, setTeams } from "./members";
 import { hashPassword, randomToken, sha256, verifyPassword } from "./password";
 import { pushToCaptains, pushToUsers, saveSubscription } from "./push";
-import { canApproveRole, isMentorChoice, roleChoiceLabel, roleFields, type RoleChoice } from "./roles";
+import { isMentorChoice, roleChoiceLabel, roleFields, type RoleChoice } from "./roles";
 import { getSettings, setSetting } from "./settings";
 
 // The sign-up link: one link for everyone (/join/<token>). People fill in their own details and pick their
@@ -122,8 +122,7 @@ export async function deleteSignup(id: number) {
 }
 
 /** Turns a sign-up into a member with `choice` as their role. Returns the new member's id, or why it can't. */
-export async function approveSignup(id: number, choice: RoleChoice, by: SessionUser): Promise<{ id: number } | { error: string }> {
-  if (!canApproveRole(by, choice)) return { error: `Only a captain can approve a ${roleChoiceLabel(choice).toLowerCase()}.` };
+export async function approveSignup(id: number, choice: RoleChoice): Promise<{ id: number } | { error: string }> {
   return tx(async () => {
     const row = await one<{ name: string; email: string; password_hash: string; details: string; token_hash: string; push: string | null }>(
       "SELECT name, email, password_hash, details, token_hash, push FROM signups WHERE id = ?",

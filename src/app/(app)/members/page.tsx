@@ -38,7 +38,7 @@ const SORTS = [
 ];
 
 export default async function MembersPage({ searchParams }: PageProps<"/members">) {
-  const me = await requireStaff();
+  await requireStaff();
   const sp = await searchParams;
   const f = readMemberFilter(sp);
   const sort = SORTS.some((o) => o.value === sp.sort) ? param(sp, "sort") : "";
@@ -101,7 +101,7 @@ export default async function MembersPage({ searchParams }: PageProps<"/members"
         }
       />
 
-      <SignupRequests me={me} />
+      <SignupRequests />
 
       <form className={`mb-4 ${FILTER_FORM_CLASS}`}>
         <MemberFilterFields value={f} people={FILTERS} />

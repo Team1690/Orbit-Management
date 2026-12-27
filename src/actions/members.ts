@@ -26,7 +26,7 @@ function readRole(fd: FormData) {
   return roleFields(isRoleChoice(choice) ? choice : "member");
 }
 
-// Only captains give or change roles, so a lead mentor can't hand anyone (or themselves) captain access.
+// Only captains pick a role here or change one later. (Lead mentors can approve people who signed up for any role: signups.ts.)
 const PLAIN_MEMBER: RoleFields = roleFields("member");
 
 const LEAD_NEEDS_SUBTEAM = "A subteam lead needs a subteam: pick one.";
