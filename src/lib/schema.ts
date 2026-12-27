@@ -578,6 +578,22 @@ const MIGRATIONS: string[] = [
   -- 1: a captain renamed it by hand during a season week, so the week leaves it alone.
   ALTER TABLE meetings ADD COLUMN own_title INTEGER NOT NULL DEFAULT 0;
   `,
+
+  // 28: the main subteams of a season week, and meetings that repeat every day between two dates. Those are
+  // slots of the weekly schedule too, with dates instead of a weekday (NULL).
+  `
+  ALTER TABLE season_weeks ADD COLUMN teams TEXT NOT NULL DEFAULT '[]';
+  ALTER TABLE schedule ALTER COLUMN weekday DROP NOT NULL;
+  ALTER TABLE schedule ADD COLUMN start_date TEXT;
+  ALTER TABLE schedule ADD COLUMN end_date TEXT;
+  -- Dates a captain deleted a slot's meeting on, or moved it away from: it isn't created there again.
+  CREATE TABLE schedule_skips (
+    schedule_id INTEGER NOT NULL REFERENCES schedule(id) ON DELETE CASCADE,
+    date        TEXT NOT NULL,
+    PRIMARY KEY (schedule_id, date)
+  );
+  ALTER TABLE schedule_skips ENABLE ROW LEVEL SECURITY;
+  `,
 ];
 
 /** Lock id shared by every app instance, so only one of them migrates at a time. */

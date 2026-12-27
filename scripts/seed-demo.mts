@@ -248,7 +248,7 @@ await db.transaction(async (q) => {
 
   // Next week has a name, which its weekly meetings get too (see src/lib/season-weeks.ts).
   const nextSunday = addDays(today, 7 - weekdayOf(today));
-  await q.query("INSERT INTO season_weeks (name, start_date, end_date) VALUES ('Kickoff week', $1, $2)", [nextSunday, addDays(nextSunday, 6)]);
+  await q.query("INSERT INTO season_weeks (name, start_date, end_date, teams) VALUES ('Kickoff week', $1, $2, '[\"Mechanical\",\"Strategy\"]')", [nextSunday, addDays(nextSunday, 6)]);
 
   // --- Rides home: the live meeting and the weekly team meetings ask how everyone gets home ----------
   await q.query("UPDATE schedule SET rides = 1 WHERE title = 'Team meeting'");

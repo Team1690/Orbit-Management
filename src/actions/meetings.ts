@@ -6,12 +6,14 @@ import { requireStaff } from "@/lib/auth";
 import { one, run, tx } from "@/lib/db";
 import { DATE_RE, TIME_RE, bool, int, optStr, str, type FormState } from "@/lib/forms";
 import { LATE_BY_OPTIONS } from "@/lib/late-by";
-import { readAudience } from "@/lib/audience";
-import { ensureScheduledMeetings, getMeeting, setRsvp, type Meeting, type RsvpResponse } from "@/lib/meetings";
+import { forWeek, parseAudience, readAudience } from "@/lib/audience";
+import { ensureScheduledMeetings, getMeeting, setRsvp, syncWeekSubteams, type Meeting, type RsvpResponse, type ScheduleRule } from "@/lib/meetings";
 import { EXTRA_TEAMS, SUBTEAMS } from "@/lib/members";
 import { today } from "@/lib/periods";
 import { sendRsvpNotifications } from "@/lib/rsvp-reminders";
-import { nameWeekMeetings } from "@/lib/season-weeks";
+import { nameWeekMeetings, seasonWeekOn } from "@/lib/season-weeks";
+import { getSettings } from "@/lib/settings";
+import { addDays } from "@/lib/timeutil";
 import { MENTOR_SLOT, sendVolunteerAsks } from "@/lib/volunteers";
 import { sendOpenMeetingFyi } from "@/lib/open-meetings";
 import { applyAbsencesToNewMeetings } from "@/lib/absences";
@@ -59,6 +61,14 @@ function readVolunteerRequest(fd: FormData, audience: string | null) {
 async function saveVolunteerSlots(meetingId: number, slots: { team: string | null; wanted: number }[]) {
   await run("DELETE FROM volunteer_slots WHERE meeting_id = ?", meetingId);
   for (const s of slots) await run("INSERT INTO volunteer_slots (meeting_id, team, wanted) VALUES (?, ?, ?)", meetingId, s.team, s.wanted);
+}
+
+/** The longest a daily meeting can run: a typo in a date shouldn't make hundreds. */
+const MAX_DAILY_DAYS = 92;
+
+/** Remembers not to create a slot's meeting on this date again: a captain deleted it or moved it away. */
+async function skipSlotDate(m: Meeting) {
+  if (m.schedule_id !== null) await run("INSERT INTO schedule_skips (schedule_id, date) VALUES (?, ?) ON CONFLICT DO NOTHING", m.schedule_id, m.date);
 }
 
 function readMeeting(fd: FormData) {
@@ -150,8 +160,13 @@ export async function updateMeeting(id: number, _: FormState, fd: FormData): Pro
   const oneOff = current.schedule_id === null;
   const v = oneOff ? readVolunteerRequest(fd, m.audience) : null;
   if (v && "error" in v) return { error: v.error };
+  // A weekly meeting can be for the subteams of its week.
+  const audience = oneOff ? m.audience : forWeek(readAudience(fd, AUDIENCE_TEAMS, true), (await seasonWeekOn(m.date))?.teams ?? []);
+  if (audience === undefined) {
+    return { error: "There's no season week with main subteams on that day, so no subteam(s) of the week. Pick teams or people instead, or set the week's in the Calendar." };
+  }
   // A weekly meeting for the whole team is everyone's already (isClosed): nothing to open, and no FYI about it.
-  const openToAll = !oneOff && m.audience === null ? !!current.open_to_all : m.openToAll;
+  const openToAll = !oneOff && audience === null ? !!current.open_to_all : m.openToAll;
   // A meeting whose weekly slot was deleted still counts in its season week.
   const weekNames = !oneOff || current.base_title !== null;
   const named = weekNames ? await weeklyTitle(current, fd) : { title: m.title, base: null, own: false };
@@ -183,7 +198,7 @@ export async function updateMeeting(id: number, _: FormState, fd: FormData): Pro
     oneOff && m.noCheckin,
     m.rides,
     m.notes,
-    m.audience,
+    audience,
     m.date,
     m.end,
     m.date,
@@ -195,6 +210,10 @@ export async function updateMeeting(id: number, _: FormState, fd: FormData): Pro
     m.reminderHours,
     id,
   );
+  if (m.date !== current.date) {
+    await skipSlotDate(current);
+    await run("DELETE FROM schedule_skips WHERE schedule_id = ?::int AND date = ?", current.schedule_id, m.date);
+  }
   if (weekNames) await nameWeekMeetings();
   // Volunteer slots added to a meeting that hasn't asked yet go out now.
   if (v?.slots.length) await sendVolunteerAsks().catch((err) => console.error("[orbit] volunteer requests failed", err));
@@ -213,8 +232,14 @@ export async function setCancelled(fd: FormData) {
 
 export async function deleteMeeting(fd: FormData) {
   await requireStaff();
-  await run("DELETE FROM meetings WHERE id = ?", Number(fd.get("id")));
-  await nameWeekMeetings();
+  const m = await getMeeting(Number(fd.get("id")));
+  if (m) {
+    await tx(async () => {
+      await skipSlotDate(m);
+      await run("DELETE FROM meetings WHERE id = ?", m.id);
+    });
+    await nameWeekMeetings();
+  }
   revalidatePath("/", "layout");
   redirect("/meetings");
 }
@@ -267,42 +292,84 @@ export async function setMemberRsvp(fd: FormData) {
   revalidatePath("/", "layout");
 }
 
+/** Whether a slot can be for the subteams of the week: they're of season weeks. */
+const canBeForWeek = (slot: Pick<ScheduleRule, "applies" | "weekday">) => slot.applies === "in_season" || slot.weekday === null;
+
+/** Adds a weekly slot, or a meeting that repeats every day between two dates ("daily"). */
 export async function addScheduleRule(_: FormState, fd: FormData): Promise<FormState> {
   await requireStaff();
-  const weekday = Number(fd.get("weekday"));
+  const daily = str(fd, "applies") === "daily";
+  const weekday = daily ? null : Number(fd.get("weekday"));
+  const first = daily ? str(fd, "start_date") : null;
+  const last = daily ? str(fd, "end_date") : null;
   const start = str(fd, "start_time");
   const end = str(fd, "end_time");
   const title = str(fd, "title") || "Team meeting";
   const appliesValue = str(fd, "applies");
   const applies = appliesValue === "in_season" || appliesValue === "off_season" ? appliesValue : "all";
-  if (!(weekday >= 0 && weekday <= 6)) return { error: "Pick a day." };
+  if (weekday !== null && !(weekday >= 0 && weekday <= 6)) return { error: "Pick a day." };
+  if (first !== null && last !== null) {
+    if (!DATE_RE.test(first) || !DATE_RE.test(last) || last < first) return { error: "Pick a first day, and a last day that isn't before it." };
+    if (last < today()) return { error: "These days are over. Pick a last day from today on." };
+    if (last > addDays(first, MAX_DAILY_DAYS - 1)) return { error: `A daily meeting can run for up to ${MAX_DAILY_DAYS} days.` };
+  }
   if (!TIME_RE.test(start) || !TIME_RE.test(end) || end <= start) return { error: "Enter a start time and a later end time." };
   const reminderHours = readReminder(fd);
   if (reminderHours === "invalid") return { error: REMINDER_ERROR };
-  await run(
-    "INSERT INTO schedule (weekday, start_time, end_time, title, applies, audience, reminder_hours, rides) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+  const audience = readAudience(fd, AUDIENCE_TEAMS, canBeForWeek({ applies, weekday }));
+  const { id } = await run(
+    "INSERT INTO schedule (weekday, start_date, end_date, start_time, end_time, title, applies, audience, reminder_hours, rides) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
     weekday,
+    first,
+    last,
     start,
     end,
     title,
     applies,
-    readAudience(fd, AUDIENCE_TEAMS),
+    audience,
     reminderHours,
     bool(fd, "rides"),
   );
   await ensureScheduledMeetings();
   revalidatePath("/", "layout");
-  return { message: "Added. Meetings for the next weeks were created." };
+  return { message: await addedMessage(id, daily, !!parseAudience(audience)?.week) };
+}
+
+/** What a new slot created, and what to look out for. */
+async function addedMessage(id: number, daily: boolean, forWeeks: boolean) {
+  const { n, overlapping } = (await one<{ n: number; overlapping: number }>(
+    `SELECT COUNT(*) AS n, COUNT(*) FILTER (WHERE EXISTS (
+         SELECT 1 FROM meetings o WHERE o.id <> m.id AND o.date = m.date AND o.cancelled = 0 AND o.start_time < m.end_time AND o.end_time > m.start_time
+       )) AS overlapping
+       FROM meetings m WHERE m.schedule_id = ?`,
+    id,
+  ))!;
+  const created = `${n} meeting${n === 1 ? " was" : "s were"} created`;
+  if (forWeeks) {
+    const when = daily ? "in these dates" : `in the next ${(await getSettings()).schedule_days_ahead} days`;
+    return n > 0
+      ? `Added. ${created}. Only days in a season week with main subteams get one.`
+      : `Added. No meetings yet: there's no season week with main subteams ${when}. They're created once there is one.`;
+  }
+  if (!daily) return "Added. Meetings for the next weeks were created.";
+  const overlap = overlapping ? ` On ${overlapping === 1 ? "one of the days" : `${overlapping} of the days`} there's another meeting at the same time.` : "";
+  return `Added. ${created}, one a day.${overlap}`;
 }
 
 /** Changes who a weekly slot is for, including its meetings from today on. */
 export async function setScheduleAudience(id: number, _: FormState, fd: FormData): Promise<FormState> {
   await requireStaff();
-  const audience = readAudience(fd, AUDIENCE_TEAMS);
+  const slot = await one<ScheduleRule>("SELECT * FROM schedule WHERE id = ? AND active = 1", id);
+  if (!slot) return { error: "This slot was removed." };
+  const audience = readAudience(fd, AUDIENCE_TEAMS, canBeForWeek(slot));
+  // To or from the subteams of the week, meetings can come and go as well.
+  const weeks = [slot.audience, audience].some((a) => parseAudience(a)?.week);
   await tx(async () => {
     await run("UPDATE schedule SET audience = ? WHERE id = ?", audience, id);
-    await run("UPDATE meetings SET audience = ? WHERE schedule_id = ? AND date >= ?", audience, id, today());
+    if (weeks) await syncWeekSubteams({ ...slot, audience });
+    else await run("UPDATE meetings SET audience = ? WHERE schedule_id = ? AND date >= ?", audience, id, today());
   });
+  await nameWeekMeetings();
   revalidatePath("/", "layout");
   return { message: "Saved." };
 }
@@ -320,7 +387,8 @@ export async function setScheduleRides(fd: FormData) {
 }
 
 /**
- * Removes a weekly slot and its future meetings that nobody has answered yet. Past meetings stay.
+ * Removes a slot and its future meetings that nobody has answered yet. Past meetings stay, and so does the slot
+ * itself, turned off: without it they'd turn into one-off meetings, where mentors are expected to answer.
  * Answers given for people by a planned absence or a standing late don't count as answers here.
  */
 export async function deleteScheduleRule(fd: FormData) {
@@ -338,7 +406,8 @@ export async function deleteScheduleRule(fd: FormData) {
       id,
       today(),
     );
-    await run("DELETE FROM schedule WHERE id = ?", id);
+    await run("UPDATE schedule SET active = 0 WHERE id = ?", id);
+    await run("DELETE FROM schedule WHERE id = ? AND NOT EXISTS (SELECT 1 FROM meetings WHERE schedule_id = schedule.id)", id);
   });
   await nameWeekMeetings();
   revalidatePath("/", "layout");

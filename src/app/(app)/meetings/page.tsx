@@ -1,14 +1,15 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { addScheduleRule, createMeeting, deleteScheduleRule, setScheduleAudience, setScheduleRides } from "@/actions/meetings";
+import { createMeeting, deleteScheduleRule, setScheduleAudience, setScheduleRides } from "@/actions/meetings";
 import { AudiencePicker } from "@/components/audience-picker";
 import { ActionForm, ConfirmButton, Reveal, SubmitButton } from "@/components/client";
+import { SlotForm } from "@/components/slot-form";
 import { Badge, Card, Empty, Field, PageHeader } from "@/components/ui";
 import { computeAttendance } from "@/lib/attendance";
-import { audienceLabel, audienceMember, inAudience, parseAudience } from "@/lib/audience";
+import { audienceLabel, audienceMember, inAudience, parseAudience, slotAudienceLabel } from "@/lib/audience";
 import { requireStaff } from "@/lib/auth";
 import { fmtDate, fmtTime, relativeDay } from "@/lib/format";
-import { APPLIES_LABEL, WEEKDAY_NAMES, isWeekly, listSchedule, meetingWindow, meetingsBetween, rsvpsFor, seasonKindOn, type Meeting } from "@/lib/meetings";
+import { APPLIES_LABEL, isWeekly, listSchedule, meetingWindow, meetingsBetween, rsvpsFor, seasonKindOn, slotDays, type Meeting } from "@/lib/meetings";
 import { listMembers } from "@/lib/members";
 import { meetingMentors } from "@/lib/mentors";
 import { today } from "@/lib/periods";
@@ -41,8 +42,10 @@ export default async function MeetingsPage({ searchParams }: PageProps<"/meeting
   await runTick();
   const { schedule_days_ahead } = await getSettings();
   const t = today();
-  // ?date=YYYY-MM-DD (the Calendar's + button) fills in the one-off meeting's date.
-  const { date } = await searchParams;
+  // ?date=YYYY-MM-DD (the Calendar's + button) fills in the one-off meeting's date; ?repeat=daily starts the
+  // form for slots with "Every day between two dates".
+  const { date, repeat } = await searchParams;
+  const daily = repeat === "daily";
   const newDate = typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : null;
   const now = new Date();
   const people = await listMembers();
@@ -83,7 +86,7 @@ export default async function MeetingsPage({ searchParams }: PageProps<"/meeting
 
   return (
     <div>
-      <PageHeader title="Meetings" subtitle="Regular meetings are created automatically from the weekly schedule." />
+      <PageHeader title="Meetings" subtitle="Weekly and daily meetings are created automatically from the schedule." />
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
         <div className="space-y-5 lg:col-span-2">
@@ -183,22 +186,24 @@ export default async function MeetingsPage({ searchParams }: PageProps<"/meeting
         </div>
 
         <div className="space-y-5">
+          <div id="schedule" className="scroll-mt-20">
           <Card
-            title="Weekly schedule"
+            title="Weekly and daily meetings"
+            className={daily ? "ring-2 ring-brand-500" : ""}
             actions={<Badge tone={seasonNow === "in_season" ? "blue" : "gray"}>Now: {seasonNow === "in_season" ? "in-season" : "off-season"}</Badge>}
           >
             {schedule.length === 0 ? (
               <p className="mb-4 text-sm text-slate-500">No regular meetings yet. Add your weekly slots and the app will create each meeting and ask for RSVPs.</p>
             ) : (
               <div className="mb-4 space-y-4">
-                {(["all", "in_season", "off_season"] as const).map((applies) => {
-                  const rules = schedule.filter((r) => r.applies === applies);
+                {(["all", "in_season", "off_season", "daily"] as const).map((applies) => {
+                  const rules = schedule.filter((r) => (r.weekday === null ? "daily" : r.applies) === applies);
                   if (rules.length === 0) return null;
-                  const active = applies === "all" || applies === seasonNow;
+                  const active = applies === "all" || applies === "daily" || applies === seasonNow;
                   return (
                     <div key={applies}>
                       <div className="mb-1 flex items-center gap-2 text-xs font-semibold tracking-wide text-slate-500 uppercase">
-                        {APPLIES_LABEL[applies]}
+                        {applies === "daily" ? "Every day between two dates" : APPLIES_LABEL[applies]}
                         {!active && <span className="font-normal tracking-normal normal-case">(not running now)</span>}
                       </div>
                       <ul className={`divide-y divide-slate-100 ${active ? "" : "opacity-60"}`}>
@@ -206,9 +211,9 @@ export default async function MeetingsPage({ searchParams }: PageProps<"/meeting
                           <li key={r.id} className="py-2 text-sm">
                             <div className="flex items-center justify-between gap-2">
                               <span>
-                                <span className="font-medium">{WEEKDAY_NAMES[r.weekday]}</span> {r.start_time}–{r.end_time}
+                                <span className="font-medium">{r.weekday === null ? `Every ${slotDays(r)}` : slotDays(r)}</span> {r.start_time}–{r.end_time}
                                 <span className="block text-xs text-slate-500">
-                                  {r.title} · {audienceLabel(parseAudience(r.audience)) ?? "Whole team"}
+                                  {r.title} · {slotAudienceLabel(parseAudience(r.audience)) ?? "Whole team"}
                                   {r.rides ? " · Rides" : ""}
                                 </span>
                               </span>
@@ -223,7 +228,7 @@ export default async function MeetingsPage({ searchParams }: PageProps<"/meeting
                               <form action={deleteScheduleRule}>
                                 <input type="hidden" name="id" value={r.id} />
                                 <ConfirmButton
-                                  message="Remove this weekly slot? Future meetings from it that nobody has answered yet will be deleted. Past meetings stay."
+                                  message="Remove this slot? Future meetings from it that nobody has answered yet will be deleted. Past meetings stay."
                                   className="text-xs text-rose-600 hover:underline"
                                 >
                                   Remove
@@ -233,7 +238,7 @@ export default async function MeetingsPage({ searchParams }: PageProps<"/meeting
                             </div>
                             <Reveal label="Change who comes" className="mt-1 text-xs font-medium text-brand-700 hover:underline">
                               <ActionForm action={setScheduleAudience.bind(null, r.id)} className="mt-2 space-y-2 rounded-xl bg-slate-50 p-3">
-                                <AudiencePicker students={students} selected={parseAudience(r.audience)} />
+                                <AudiencePicker students={students} selected={parseAudience(r.audience)} week={r.applies === "in_season" || r.weekday === null} />
                                 <p className="text-xs text-slate-500">Also applies to this slot&apos;s meetings from today on.</p>
                                 <SubmitButton className="btn btn-secondary btn-sm">Save</SubmitButton>
                               </ActionForm>
@@ -246,69 +251,27 @@ export default async function MeetingsPage({ searchParams }: PageProps<"/meeting
                 })}
               </div>
             )}
-            <ActionForm action={addScheduleRule} className="grid grid-cols-2 gap-3">
-              <Field
-                label="When"
-                className="col-span-2"
-                hint={
-                  <>
-                    In-season dates come from <Link href="/settings" className="link">Settings → Seasons</Link>. Any date outside an in-season period
-                    counts as off-season.
-                  </>
-                }
-              >
-                <select name="applies" className="input" defaultValue="all">
-                  <option value="all">Every week</option>
-                  <option value="in_season">In-season only</option>
-                  <option value="off_season">Off-season only</option>
-                </select>
-              </Field>
-              <Field label="Day" className="col-span-2">
-                <select name="weekday" className="input" defaultValue="0">
-                  {WEEKDAY_NAMES.map((d, i) => (
-                    <option key={d} value={i}>
-                      {d}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              <Field label="Start">
-                <TimeInput name="start_time" defaultValue="16:00" required />
-              </Field>
-              <Field label="End">
-                <TimeInput name="end_time" defaultValue="20:00" required />
-              </Field>
-              <Field label="Title" className="col-span-2">
-                <input name="title" defaultValue="Team meeting" className="input" />
-              </Field>
-              <Field label="Reminder (hours before)" className="col-span-2" hint="Notifies everyone invited, except those who said they can't come. Leave empty for no reminder.">
-                <input name="reminder_hours" type="number" min={1} max={168} placeholder="e.g. 2" className="input" />
-              </Field>
-              <label className="col-span-2 flex items-start gap-2 text-sm">
-                <input type="checkbox" name="rides" className="mt-0.5 size-4" />
-                <span>
-                  Rides home
-                  <span className="block text-xs text-slate-500">
-                    Students sign up in the Rides tab for how they&apos;re getting home: driving, a seat in someone&apos;s car, a bus or the waiting list for their area.
-                  </span>
-                </span>
-              </label>
-              <AudiencePicker students={students} selected={null} className="col-span-2" />
-              <div className="col-span-2">
-                <SubmitButton className="btn btn-secondary w-full">Add weekly slot</SubmitButton>
-              </div>
-            </ActionForm>
+            <div id="new-slot" className="scroll-mt-20">
+            <SlotForm key={`${daily}-${newDate}`} students={students.map(({ id, name }) => ({ id, name }))} daily={daily} date={newDate && newDate > t ? newDate : t} today={t} />
+            </div>
           </Card>
 
+          </div>
+
           <div id="new-meeting" className="scroll-mt-20">
-            <Card title="One-off meeting" className={newDate ? "ring-2 ring-brand-500" : ""}>
+            <Card title="One-off meeting" className={newDate && !daily ? "ring-2 ring-brand-500" : ""}>
               <ActionForm keep action={createMeeting} className="grid grid-cols-2 gap-3">
                 <Field label="Title" className="col-span-2">
-                  <input name="title" placeholder="e.g. Saturday build day" required autoFocus={!!newDate} className="input" />
+                  <input name="title" placeholder="e.g. Saturday build day" required autoFocus={!!newDate && !daily} className="input" />
                 </Field>
-                <Field label="Date" className="col-span-2">
-                  <input name="date" type="date" defaultValue={newDate ?? t} required className="input" />
-                </Field>
+                <div className="col-span-2">
+                  <Field label="Date">
+                    <input name="date" type="date" defaultValue={newDate ?? t} required className="input" />
+                  </Field>
+                  <Link href={`/meetings?repeat=daily${newDate ? `&date=${newDate}` : ""}#new-slot`} className="mt-1 inline-block text-xs font-medium text-brand-700 hover:underline">
+                    Every day between two dates?
+                  </Link>
+                </div>
                 <Field label="Start">
                   <TimeInput name="start_time" defaultValue="10:00" required />
                 </Field>

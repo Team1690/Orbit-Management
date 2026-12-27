@@ -3,8 +3,9 @@
 import { useRef } from "react";
 import { addSeasonWeek, updateSeasonWeek } from "@/actions/season-weeks";
 import { ActionForm, SubmitButton } from "@/components/client";
-import { Field } from "@/components/ui";
+import { CHIP_CLASS, Field } from "@/components/ui";
 import type { SeasonWeek } from "@/lib/season-weeks";
+import { EXTRA_TEAMS, SUBTEAMS } from "@/lib/teams";
 import { addDays } from "@/lib/timeutil";
 
 const DAY = 86_400_000;
@@ -42,6 +43,17 @@ export function SeasonWeekForm({ week, start, end }: { week?: SeasonWeek; start:
       <Field label="Last day">
         <input ref={last} name="end_date" type="date" defaultValue={end} required className="input" />
       </Field>
+      <fieldset className="col-span-2">
+        <legend className="label">Main subteam(s) of the week</legend>
+        <div className="flex flex-wrap gap-2">
+          {[...SUBTEAMS, ...EXTRA_TEAMS].map((team) => (
+            <label key={team} className={CHIP_CLASS}>
+              <input type="checkbox" name="team" value={team} defaultChecked={week?.teams.includes(team)} className="size-4 accent-brand-600" />
+              {team}
+            </label>
+          ))}
+        </div>
+      </fieldset>
       <div className="col-span-2">
         <SubmitButton className="btn btn-primary w-full" pendingText="Saving…">
           {week ? "Save" : "Add season week"}

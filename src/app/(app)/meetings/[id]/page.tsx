@@ -118,8 +118,10 @@ export default async function MeetingPage({ params, searchParams }: PageProps<"/
   const open = await openSpots(id, slots, volunteers);
   const volunteerIds = new Set(volunteers.map((v) => v.user_id));
   const oneOff = !weekly;
-  /** The season week that names this meeting, if any. */
-  const week = weekly && !meeting.cancelled ? await seasonWeekOn(meeting.date) : undefined;
+  const audience = parseAudience(meeting.audience);
+  const seasonWeek = weekly ? await seasonWeekOn(meeting.date) : undefined;
+  /** The season week that names this meeting, if any: only the open ones. */
+  const week = !meeting.cancelled && !isClosed(meeting) ? seasonWeek : undefined;
 
   const count = (pred: (e: AttendanceEntry) => boolean) => rows.filter(([, e]) => pred(e)).length;
   const chips = started
@@ -151,7 +153,10 @@ export default async function MeetingPage({ params, searchParams }: PageProps<"/
             {meeting.open_to_all ? <Badge tone="green">Open to everyone</Badge> : null}
             {meeting.no_checkin ? <Badge tone="purple">No check-in: RSVPs count</Badge> : null}
             {meeting.rides ? <Badge>Rides home</Badge> : null}
-            <Badge tone="blue">For: {audienceLabel(parseAudience(meeting.audience)) ?? "whole team"}</Badge>
+            <Badge tone="blue">
+              For: {audienceLabel(audience) ?? "whole team"}
+              {audience?.week && " (subteams of the week)"}
+            </Badge>
             {meeting.reminder_hours ? (
               <Badge>
                 Reminder {meeting.reminder_hours}h before{meeting.reminder_sent_at ? " · sent" : ""}
@@ -481,8 +486,9 @@ export default async function MeetingPage({ params, searchParams }: PageProps<"/
               <AudiencePicker
                 students={[...members.values()].filter((s) => s.active && s.role !== "mentor")}
                 mentors={oneOff ? [...members.values()].filter((s) => s.active && s.role === "mentor") : undefined}
-                selected={parseAudience(meeting.audience)}
+                selected={audience}
                 allowNone={oneOff}
+                week={weekly && (!!audience?.week || !!seasonWeek?.teams.length)}
                 className="col-span-2"
               />
               {oneOff && <VolunteerFields slots={slots} reaskHours={slots.length ? meeting.volunteer_reask_hours : 24} className="col-span-2" />}

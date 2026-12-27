@@ -14,16 +14,17 @@ import { today } from "./periods";
 // at weekly meetings they're due when their planned visit starts (mentors.ts).
 
 export type StandingLate = { id: number; user_id: number; schedule_id: number; arrive_time: string; reason: string; created_at: string };
-export type StandingLateWithSlot = StandingLate & Pick<ScheduleRule, "weekday" | "start_time" | "end_time" | "title">;
+export type StandingLateWithSlot = StandingLate & Pick<ScheduleRule, "weekday" | "start_date" | "end_date" | "start_time" | "end_time" | "title">;
 
-const SLOT_COLUMNS = "l.*, s.weekday, s.start_time, s.end_time, s.title";
+const SLOT_COLUMNS = "l.*, s.weekday, s.start_date, s.end_date, s.start_time, s.end_time, s.title";
 
-/** Someone's standing lates with their weekly slot, in week order. */
+/** Someone's standing lates with their weekly slot, in week order; not those of slots that were removed or are over. */
 export function standingLatesOf(userId: number) {
   return all<StandingLateWithSlot>(
     `SELECT ${SLOT_COLUMNS} FROM standing_lates l JOIN schedule s ON s.id = l.schedule_id JOIN users u ON u.id = l.user_id
-      WHERE l.user_id = ? AND u.role <> 'mentor' ORDER BY s.weekday, s.start_time`,
+      WHERE l.user_id = ? AND u.role <> 'mentor' AND s.active = 1 AND (s.end_date IS NULL OR s.end_date >= ?) ORDER BY s.weekday, s.start_date, s.start_time`,
     userId,
+    today(),
   );
 }
 

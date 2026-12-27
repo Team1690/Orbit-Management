@@ -11,7 +11,7 @@ import { computeAttendance, summaryFor } from "@/lib/attendance";
 import { requireStaff } from "@/lib/auth";
 import { fmtDate, fmtDateTime, fmtDay, fmtDuration, fmtHours, fmtTime, pct } from "@/lib/format";
 import { rsvpDetail } from "@/lib/late-by";
-import { WEEKDAY_NAMES, meetingWindow, meetingsBetween } from "@/lib/meetings";
+import { WEEKDAY_NAMES, meetingWindow, meetingsBetween, slotDays } from "@/lib/meetings";
 import { mentorRecords, recordTotals, periodTotals } from "@/lib/mentor-attendance";
 import { MEETING_CANCELLED, mentorPeriods, mentorPlan, mentorSlots, periodDaysLabel, rowTimes } from "@/lib/mentors";
 import { MachineBadges, subjectsText } from "@/components/member-fields";
@@ -395,7 +395,7 @@ export default async function MemberPage({ params }: PageProps<"/members/[id]">)
                   {standingLates.map((l) => (
                     <li key={l.id}>
                       <div className="font-medium">
-                        Late every {WEEKDAY_NAMES[l.weekday]}: comes at {l.arrive_time}
+                        Late every {slotDays(l)}: comes at {l.arrive_time}
                       </div>
                       <div className="text-slate-500">
                         {l.title} {l.start_time}–{l.end_time} · {l.reason}

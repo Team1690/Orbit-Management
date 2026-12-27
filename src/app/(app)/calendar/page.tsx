@@ -839,7 +839,7 @@ function DayPlans({
                   </span>
                   <div className="text-xs text-slate-500">
                     At {l.arrive_time} to {m?.base_title ?? m?.title} ({m?.start_time}), every
-                    week{(reasons || l.user_id === me) && ` · ${l.reason}`}
+                    time{(reasons || l.user_id === me) && ` · ${l.reason}`}
                   </div>
                 </li>
               );

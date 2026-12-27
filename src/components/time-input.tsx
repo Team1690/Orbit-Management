@@ -12,7 +12,7 @@ import { useEffect, useRef, useState } from "react";
  * so to the values just saved and not the ones before. The returned version goes in the controls' keys, so they're
  * drawn again from the state.
  */
-function useFormReset<T extends HTMLElement>(onReset: () => void) {
+export function useFormReset<T extends HTMLElement>(onReset: () => void) {
   const ref = useRef<T>(null);
   const [version, setVersion] = useState(0);
   const [done, setDone] = useState(0);

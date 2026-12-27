@@ -107,20 +107,21 @@ export async function notifySubteamLeadsOfAbsence(
 
 /** One notification for a standing late arrival to a weekly slot the subteam is invited to. */
 export async function notifySubteamLeadsOfStandingLate(
-  slot: Pick<Meeting, "audience" | "title" | "start_time"> & { weekday: string },
+  slot: Pick<Meeting, "audience" | "title" | "start_time"> & { days: string },
   student: Student,
   late: { arrive_time: string; reason: string; next_date: string | null },
 ) {
-  if (!student.subteam || !subteamInvited(slot, student.subteam)) return;
+  // A slot for the subteams of the week can be any subteam's.
+  if (!student.subteam || !(parseAudience(slot.audience)?.week || subteamInvited(slot, student.subteam))) return;
   await send(
     student.subteam,
     student.id,
     {
-      title: `${student.name} will come at ${late.arrive_time} every ${slot.weekday}`,
-      body: `${slot.title} (${slot.weekday} ${slot.start_time}): "${late.reason}"`,
+      title: `${student.name} will come at ${late.arrive_time} every ${slot.days}`,
+      body: `${slot.title} at ${slot.start_time}: "${late.reason}"`,
       tag: `subteam-standing-late-${student.id}`,
     },
     late.next_date ? dayUrl(late.next_date) : "/calendar",
-    `(${student.name} late every ${slot.weekday})`,
+    `(${student.name} late every ${slot.days})`,
   );
 }

@@ -28,6 +28,18 @@ function WeekName({ week }: { week: SeasonWeek }) {
   );
 }
 
+/** The name with the week's main subteams after it, which are cut first. */
+function WeekTitle({ week }: { week: SeasonWeek }) {
+  return (
+    <span className="flex min-w-0 gap-1.5">
+      <span className="max-w-full shrink-0 truncate" dir="auto">
+        {week.name}
+      </span>
+      {week.teams.length > 0 && <span className="min-w-0 truncate font-normal">{week.teams.join(", ")}</span>}
+    </span>
+  );
+}
+
 /**
  * The bars over one Sunday–Saturday row, like an all-day event: put them first in a seven-column grid whose day
  * cells are all placed in row 1. `className` sets how far down they sit; the cells leave the room.
@@ -43,12 +55,12 @@ export function SeasonWeekBars({ weeks, from, className }: { weeks: SeasonWeek[]
         <Link
           key={w.id}
           href={weekHref(w)}
-          title={`${w.name} · ${weekDates(w)}`}
+          title={[w.name, weekDates(w), w.teams.join(", ")].filter(Boolean).join(" · ")}
           style={{ gridRow: 1, gridColumn: `${daysBetween(from, start) + 1} / span ${daysBetween(start, end) + 1}` }}
           // Square where the week goes on in the row before or after.
           className={`z-10 self-start border-0 px-2 hover:bg-brand-700 ${BAR} ${start === w.start_date ? "ml-0.5 rounded-l-md" : ""} ${end === w.end_date ? "mr-0.5 rounded-r-md" : ""} ${className}`}
         >
-          <WeekName week={w} />
+          <WeekTitle week={w} />
         </Link>
       );
     });
@@ -58,9 +70,7 @@ export function SeasonWeekBars({ weeks, from, className }: { weeks: SeasonWeek[]
 export function SeasonWeekBanner({ week, className = "" }: { week: SeasonWeek; className?: string }) {
   return (
     <Link href={weekHref(week)} className={`flex items-baseline gap-2 rounded-lg px-3 py-1.5 text-sm hover:bg-brand-700 ${BAR} ${className}`}>
-      <span className="truncate" dir="auto">
-        {week.name}
-      </span>
+      <WeekTitle week={week} />
       <span className="ml-auto shrink-0 text-xs font-medium">{weekDates(week)}</span>
     </Link>
   );
@@ -72,8 +82,13 @@ export function SeasonWeeksCard({ weeks, suggest }: { weeks: SeasonWeek[]; sugge
     <section id="season-weeks" className="mt-6 scroll-mt-20">
       <Card title="Season weeks">
         <p className="mb-3 text-sm text-slate-600">
-          Give a week a name, like &quot;Prototype week&quot;. Everyone sees it across the top of those days, and the weekly meetings in it are named Prototype week 1,
-          Prototype week 2 and so on. One-off and cancelled meetings keep their own names.
+          Give a week a name, like &quot;Prototype week&quot;, and its main subteams. Everyone sees it across the top of those days, and the open weekly and daily
+          meetings in it are named Prototype week 1, Prototype week 2 and so on. Closed, one-off and cancelled meetings keep their own names. For a meeting just for
+          the main subteams, add a weekly or daily one for &quot;Subteam(s) of the week&quot; in{" "}
+          <Link href="/meetings#new-slot" className="link">
+            Meetings
+          </Link>
+          .
         </p>
         <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
           <SeasonWeekForm start={suggest} end={addDays(suggest, 6)} />
@@ -87,10 +102,13 @@ export function SeasonWeeksCard({ weeks, suggest }: { weeks: SeasonWeek[]; sugge
                         <WeekName week={w} />
                       </Link>
                       <span className="block text-slate-500">{weekDates(w)}</span>
+                      <span className={`block ${w.teams.length ? "text-slate-500" : "text-amber-700"}`}>
+                        {w.teams.length ? `Main: ${w.teams.join(", ")}` : "No main subteam yet"}
+                      </span>
                     </span>
                     <form action={removeSeasonWeek} className="shrink-0">
                       <input type="hidden" name="id" value={w.id} />
-                      <ConfirmButton message={`Remove ${w.name}? Its weekly meetings go back to their own names.`} className="btn btn-ghost btn-sm text-rose-600">
+                      <ConfirmButton message={`Remove ${w.name}? Its weekly meetings go back to their own names, and meetings for its main subteams that nobody has answered yet are deleted.`} className="btn btn-ghost btn-sm text-rose-600">
                         Remove
                       </ConfirmButton>
                     </form>

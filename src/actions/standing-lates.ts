@@ -1,11 +1,11 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { audienceMember, inAudience, parseAudience } from "@/lib/audience";
+import { audienceMember, slotExpects } from "@/lib/audience";
 import { requireUser } from "@/lib/auth";
 import { one } from "@/lib/db";
 import { TIME_RE, str, type FormState } from "@/lib/forms";
-import { WEEKDAY_NAMES, type ScheduleRule } from "@/lib/meetings";
+import { slotDays, type ScheduleRule } from "@/lib/meetings";
 import { getMember } from "@/lib/members";
 import { applyStandingLate, getStandingLate, removeStandingLate, type StandingLate } from "@/lib/standing-lates";
 import { notifySubteamLeadsOfStandingLate } from "@/lib/subteam-alerts";
@@ -17,7 +17,7 @@ export async function saveStandingLate(_: FormState, fd: FormData): Promise<Form
   if (!me) return { error: "Sign in again." };
   if (me.role === "mentor") return { error: "Mentors set when they arrive on each visit instead." };
   const slot = await one<ScheduleRule>("SELECT * FROM schedule WHERE id = ? AND active = 1", Number(fd.get("schedule_id")));
-  if (!slot || !inAudience(parseAudience(slot.audience), audienceMember(me))) return { error: "Pick a weekly meeting you're expected at." };
+  if (!slot || !slotExpects(slot.audience, audienceMember(me))) return { error: "Pick a weekly meeting you're expected at." };
   const arrive = str(fd, "arrive_time");
   const reason = str(fd, "reason").slice(0, 200);
   if (!TIME_RE.test(arrive)) return { error: "Pick the time you'll get there." };
@@ -37,11 +37,11 @@ export async function saveStandingLate(_: FormState, fd: FormData): Promise<Form
     new Date().toISOString(),
   ))!;
   const answered = await applyStandingLate(s, true);
-  const weekday = WEEKDAY_NAMES[slot.weekday];
-  await notifySubteamLeadsOfStandingLate({ ...slot, weekday }, me, { arrive_time: arrive, reason, next_date: answered[0]?.date ?? null });
+  const days = slotDays(slot);
+  await notifySubteamLeadsOfStandingLate({ ...slot, days }, me, { arrive_time: arrive, reason, next_date: answered[0]?.date ?? null });
   revalidatePath("/", "layout");
   return {
-    message: `Saved: you come at ${arrive} every ${weekday}. ${
+    message: `Saved: you come at ${arrive} every ${days}. ${
       answered.length ? `${answered.length} upcoming meeting${answered.length === 1 ? " is" : "s are"} answered "Late", and` : "Its meetings are answered \"Late\" as they're added, and"
     } you'll get a check-in reminder at ${arrive}.`,
   };

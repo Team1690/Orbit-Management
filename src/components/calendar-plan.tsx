@@ -6,9 +6,9 @@ import { AddVisitForm, WeeklyTimes } from "@/components/mentor-visits";
 import { LeaveInput, TimeInput } from "@/components/time-input";
 import { Card, Field } from "@/components/ui";
 import { upcomingAbsences } from "@/lib/absences";
-import { audienceMember, inAudience, parseAudience } from "@/lib/audience";
+import { audienceMember, slotExpects } from "@/lib/audience";
 import { fmtDate } from "@/lib/format";
-import { WEEKDAY_NAMES, listSchedule } from "@/lib/meetings";
+import { listSchedule, slotDays } from "@/lib/meetings";
 import { EXTRA_TEAMS, SUBTEAMS, type Member } from "@/lib/members";
 import {
   mentorPeriods,
@@ -90,9 +90,7 @@ export async function CalendarPlan({ me }: { me: Member }) {
     listSchedule(),
     mentor ? mentorSlots(me.id) : Promise.resolve([]),
   ]);
-  const slots = schedule.filter(
-    (s) => s.active && inAudience(parseAudience(s.audience), who),
-  );
+  const slots = schedule.filter((s) => slotExpects(s.audience, who));
 
   return (
     <section id="plan" className="mt-6 scroll-mt-20" aria-label="Plan ahead">
@@ -299,7 +297,7 @@ export async function CalendarPlan({ me }: { me: Member }) {
               {lates.map((l) => (
                 <PlanItem
                   key={l.id}
-                  title={`Every ${WEEKDAY_NAMES[l.weekday]}: at ${l.arrive_time}`}
+                  title={`Every ${slotDays(l)}: at ${l.arrive_time}`}
                   detail={`${l.title} ${l.start_time}–${l.end_time} · ${l.reason}`}
                   remove={
                     <RemoveButton
@@ -325,7 +323,7 @@ export async function CalendarPlan({ me }: { me: Member }) {
                 <select name="schedule_id" className="input" required>
                   {slots.map((s) => (
                     <option key={s.id} value={s.id}>
-                      {`${WEEKDAY_NAMES[s.weekday]} ${s.start_time}–${s.end_time} · ${s.title}${
+                      {`${s.weekday === null ? "Every " : ""}${slotDays(s)} ${s.start_time}–${s.end_time} · ${s.title}${
                         s.applies === "in_season" ? " (build season)" : s.applies === "off_season" ? " (off-season)" : ""
                       }`}
                     </option>

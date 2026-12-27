@@ -1,6 +1,7 @@
-import { parseAudience } from "./audience";
+import { forWeek, parseAudience } from "./audience";
 import { all, one, run, tx } from "./db";
-import { nameWeekMeetings } from "./season-weeks";
+import { fmtDate } from "./format";
+import { nameWeekMeetings, seasonWeeksBetween } from "./season-weeks";
 import { getSettings, tz } from "./settings";
 import { addDays, localParts, weekdayOf, zonedToUtc } from "./timeutil";
 
@@ -49,9 +50,13 @@ export type Meeting = {
 
 export type SlotApplies = "all" | "in_season" | "off_season";
 
+/** A slot of the schedule: one weekday every week, or every day from start_date to end_date. Its meetings are "weekly" ones either way. */
 export type ScheduleRule = {
   id: number;
-  weekday: number;
+  /** 0 = Sunday; null = every day between its dates. */
+  weekday: number | null;
+  start_date: string | null;
+  end_date: string | null;
   start_time: string;
   end_time: string;
   title: string;
@@ -93,7 +98,12 @@ export type Rsvp = {
 
 export const WEEKDAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
-/** A meeting from the weekly schedule. Mentors come to these by their planned visits (mentors.ts), without an RSVP. */
+/** What follows "every": "Sunday", or "day, Sun 3 Jan – Sat 9 Jan". */
+export function slotDays(slot: Pick<ScheduleRule, "weekday" | "start_date" | "end_date">) {
+  return slot.weekday === null ? `day, ${fmtDate(slot.start_date!)} – ${fmtDate(slot.end_date!)}` : WEEKDAY_NAMES[slot.weekday];
+}
+
+/** A meeting from the weekly schedule (or one that repeats every day). Mentors come to these by their planned visits (mentors.ts), without an RSVP. */
 export function isWeekly(m: Pick<Meeting, "schedule_id">) {
   return m.schedule_id !== null;
 }
@@ -207,8 +217,12 @@ export function rsvpDeadline(m: Pick<Meeting, "date" | "start_time" | "end_time"
   return closeHours > 0 ? new Date(meetingWindow(m).start.getTime() - closeHours * 3_600_000) : null;
 }
 
+/** The slots still creating meetings: not the removed ones, nor daily ones that are over. */
 export function listSchedule() {
-  return all<ScheduleRule>("SELECT * FROM schedule ORDER BY weekday, start_time");
+  return all<ScheduleRule>(
+    "SELECT * FROM schedule WHERE active = 1 AND (end_date IS NULL OR end_date >= ?) ORDER BY weekday, start_date, start_time",
+    localParts(new Date(), tz()).date,
+  );
 }
 
 /** In-season if an in-season period covers the date; every other date counts as off-season. */
@@ -218,11 +232,25 @@ export async function seasonKindOn(date: string): Promise<"in_season" | "off_sea
     : "off_season";
 }
 
-export function slotAppliesOn(rule: Pick<ScheduleRule, "weekday" | "applies">, date: string, kind: "in_season" | "off_season") {
-  return weekdayOf(date) === rule.weekday && (rule.applies === "all" || rule.applies === kind);
+type SlotDates = Pick<ScheduleRule, "weekday" | "start_date" | "end_date" | "applies">;
+
+const isSlotDay = (rule: SlotDates, date: string) =>
+  rule.weekday === null ? rule.start_date! <= date && date <= rule.end_date! : weekdayOf(date) === rule.weekday;
+
+export function slotAppliesOn(rule: SlotDates, date: string, kind: "in_season" | "off_season") {
+  return isSlotDay(rule, date) && (rule.applies === "all" || rule.applies === kind);
 }
 
-/** Creates meetings from the weekly schedule up to `schedule_days_ahead` days from today, and names the ones in a season week. */
+/** The main subteams of the season week on a date, looked up once for all of [from, to]. */
+async function weekTeamsIn(from: string, to: string) {
+  const weeks = await seasonWeeksBetween(from, to);
+  return (date: string) => weeks.find((w) => w.start_date <= date && date <= w.end_date)?.teams ?? [];
+}
+
+/**
+ * Creates meetings from the weekly schedule up to `schedule_days_ahead` days from today (a daily one's all at
+ * once), and names the ones in a season week. A slot for the subteams of the week has none on other days.
+ */
 export async function ensureScheduledMeetings(now = new Date()) {
   const { schedule_days_ahead, timezone } = await getSettings();
   const today = localParts(now, timezone).date;
@@ -230,37 +258,87 @@ export async function ensureScheduledMeetings(now = new Date()) {
   const kinds = new Map<string, "in_season" | "off_season">();
   const kindOn = async (d: string) => kinds.get(d) ?? kinds.set(d, await seasonKindOn(d)).get(d)!;
   for (const rule of await all<ScheduleRule>("SELECT * FROM schedule WHERE active = 1")) {
-    let d = rule.generated_until ? addDays(rule.generated_until, 1) : today;
+    let d = rule.generated_until ? addDays(rule.generated_until, 1) : (rule.start_date ?? today);
     if (d < today) d = today;
-    if (d > horizon) continue;
+    const last = rule.end_date ?? horizon;
+    if (d > last) continue;
+    const forWeeks = !!parseAudience(rule.audience)?.week;
+    const weekTeams = forWeeks ? await weekTeamsIn(d, last) : () => [];
     await tx(async () => {
-      for (; d <= horizon; d = addDays(d, 1)) {
+      for (; d <= last; d = addDays(d, 1)) {
         if (!slotAppliesOn(rule, d, await kindOn(d))) continue;
+        const audience = forWeek(rule.audience, weekTeams(d));
+        if (audience === undefined) continue;
+        // Not one that's over today already, or everyone would be absent. One that's on when its week gets its
+        // subteams neither: they didn't know.
+        const { start, end } = meetingWindow({ date: d, start_time: rule.start_time, end_time: rule.end_time });
+        if ((forWeeks ? start : end) <= now) continue;
         await run(
           `INSERT INTO meetings (title, date, start_time, end_time, mandatory, rsvp, schedule_id, audience, reminder_hours, rides)
-           SELECT ?, ?, ?, ?, 1, 1, ?::int, ?::text, ?::int, ?::int WHERE NOT EXISTS (SELECT 1 FROM meetings WHERE schedule_id = ? AND date = ?)`,
+           SELECT ?, ?, ?, ?, 1, 1, ?::int, ?::text, ?::int, ?::int
+            WHERE NOT EXISTS (SELECT 1 FROM meetings WHERE schedule_id = ? AND date = ?)
+              AND NOT EXISTS (SELECT 1 FROM schedule_skips WHERE schedule_id = ? AND date = ?)`,
           rule.title,
           d,
           rule.start_time,
           rule.end_time,
           rule.id,
-          rule.audience,
+          audience,
           rule.reminder_hours,
           rule.rides,
           rule.id,
           d,
+          rule.id,
+          d,
         );
       }
-      await run("UPDATE schedule SET generated_until = ? WHERE id = ?", horizon, rule.id);
+      await run("UPDATE schedule SET generated_until = ? WHERE id = ?", last, rule.id);
     });
   }
   await nameWeekMeetings();
 }
 
+/** Meetings and slots for the "Subteam(s) of the week" (audience.ts). */
+const FOR_WEEK = `audience LIKE '%"week":true%'`;
+
 /**
- * After the weekly slots or the season dates change: removes future meetings whose slot no
- * longer applies on that date (unless someone already answered the RSVP), then fills in any
- * dates a slot now applies to.
+ * Gives a meeting that hasn't started a slot's audience, with the subteams of its week. Without any there's no
+ * meeting: it's removed, unless someone answered (by hand) or it's cancelled. New people are asked if they're coming.
+ */
+async function applyWeekAudience(m: Meeting, slotAudience: string | null, weekTeams: string[]) {
+  const audience = forWeek(slotAudience, weekTeams);
+  if (audience === undefined) {
+    if (m.cancelled) return;
+    await run(
+      "DELETE FROM meetings WHERE id = ? AND NOT EXISTS (SELECT 1 FROM rsvps r WHERE r.meeting_id = meetings.id AND r.absence_id IS NULL AND r.standing_late_id IS NULL)",
+      m.id,
+    );
+  } else if (audience !== m.audience) {
+    await run("UPDATE meetings SET audience = ?, rsvp_open_push_at = NULL, rsvp_reminder_at = NULL WHERE id = ?", audience, m.id);
+  }
+}
+
+/**
+ * After a season week changes: the meetings for the subteams of the week that haven't started get the new
+ * subteams, and are created and removed as weeks come and go. `slot`: one slot whose audience was just changed
+ * to or from the subteams of the week.
+ */
+export async function syncWeekSubteams(slot?: ScheduleRule, now = new Date()) {
+  const today = localParts(now, (await getSettings()).timezone).date;
+  const weekTeams = await weekTeamsIn(today, "9999-12-31");
+  await tx(async () => {
+    const meetings = await all<Meeting>(`SELECT * FROM meetings WHERE schedule_id IS NOT NULL AND date >= ? AND (schedule_id = ?::int OR ${FOR_WEEK})`, today, slot?.id ?? null);
+    for (const m of meetings) {
+      if (meetingWindow(m).start > now) await applyWeekAudience(m, m.schedule_id === slot?.id ? slot!.audience : m.audience, weekTeams(m.date));
+    }
+    await run(`UPDATE schedule SET generated_until = NULL WHERE id = ?::int OR ${FOR_WEEK}`, slot?.id ?? null);
+  });
+  await ensureScheduledMeetings(now);
+}
+
+/**
+ * After the season dates change: removes future meetings whose slot no longer applies on that date (unless
+ * someone already answered the RSVP, or a captain moved it there), then fills in any dates a slot now applies to.
  */
 export async function resyncSchedule(now = new Date()) {
   const today = localParts(now, (await getSettings()).timezone).date;
@@ -272,7 +350,7 @@ export async function resyncSchedule(now = new Date()) {
       today,
     )) {
       const rule = rules.get(m.schedule_id!);
-      if (!rule || !slotAppliesOn(rule, m.date, await seasonKindOn(m.date))) await run("DELETE FROM meetings WHERE id = ?", m.id);
+      if (!rule || (isSlotDay(rule, m.date) && !slotAppliesOn(rule, m.date, await seasonKindOn(m.date)))) await run("DELETE FROM meetings WHERE id = ?", m.id);
     }
     await run("UPDATE schedule SET generated_until = NULL");
   });
