@@ -1,22 +1,45 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { requireUser } from "@/lib/auth";
+import { isStaff, requireUser } from "@/lib/auth";
 import { one, run, tx } from "@/lib/db";
 import { DATE_RE, TIME_RE, bool, optStr, str, type FormState } from "@/lib/forms";
 import { fmtDate } from "@/lib/format";
 import { today } from "@/lib/periods";
 import { tz } from "@/lib/settings";
 import { addDays, localParts, weekdayOf } from "@/lib/timeutil";
-import { notifyMentorScheduleChange } from "@/lib/mentor-notices";
-import { EXTRA_TEAMS, SUBTEAMS } from "@/lib/members";
+import { notifyMentorScheduleChange, tellMentor } from "@/lib/mentor-notices";
+import { EXTRA_TEAMS, SUBTEAMS, getMember } from "@/lib/members";
 import { WEEKDAY_NAMES } from "@/lib/meetings";
 import { UNTIL_CLOSE_END, mentorPlan, periodDaysLabel, rowTimes, visitTimes, type PlanEntry } from "@/lib/mentors";
 import { readVisitTimes } from "@/lib/visits";
 
-async function requireMentor() {
+/** Whose visits are being changed, and by whom when it isn't the mentor. */
+type Mentor = { id: number; name: string; by: { id: number; name: string } | null };
+
+/** The mentor themself, or the one in `mentor_id` when a captain or lead mentor plans for them. */
+async function requireMentor(fd: FormData): Promise<Mentor> {
   const user = await requireUser();
-  if (user.role !== "mentor") throw new Error("Only mentors can change mentor schedules.");
+  const id = fd.has("mentor_id") ? Number(str(fd, "mentor_id")) : user.id;
+  if (id === user.id) {
+    if (user.role !== "mentor") throw new Error("Only mentors can change mentor schedules.");
+    return { id, name: user.name, by: null };
+  }
+  const mentor = isStaff(user) ? await getMember(id) : undefined;
+  if (mentor?.role !== "mentor" || !mentor.active) throw new Error("Only captains and lead mentors can change a mentor's schedule for them.");
+  return { id, name: mentor.name, by: { id: user.id, name: user.name } };
+}
+
+/** A weekly time that changed. Only the mentor hears, and only when someone else did it. */
+async function weeklyChanged(me: Mentor, what: string) {
+  if (me.by) await tellMentor(me.id, me.by.name, `${what}.`, "/calendar#plan", "weekly");
+}
+const weeklyLabel = (weekday: number, times: string) => `every ${WEEKDAY_NAMES[weekday]}, ${times}`;
+
+/** For what only the mentor themself changes. */
+async function requireSelf() {
+  const user = await requireUser();
+  if (user.role !== "mentor") throw new Error("Only mentors can change their check-ins.");
   return user;
 }
 
@@ -68,18 +91,19 @@ function addSlot(userId: number, weekday: number, times: NonNullable<ReturnType<
 }
 
 export async function addMentorSlot(_: FormState, fd: FormData): Promise<FormState> {
-  const me = await requireMentor();
+  const me = await requireMentor(fd);
   const weekday = Number(fd.get("weekday"));
   const times = readTimes(fd);
   if (!(weekday >= 0 && weekday <= 6)) return { error: "Pick a day." };
   if (!times) return { error: TIMES_ERROR };
   await addSlot(me.id, weekday, times, optStr(fd, "note")?.slice(0, 200));
+  await weeklyChanged(me, `Added a weekly time: ${weeklyLabel(weekday, visitTimes(times))}`);
   revalidatePath("/", "layout");
-  return { message: "Added to your weekly schedule." };
+  return { message: `Added to ${me.by ? `${me.name}'s` : "your"} weekly schedule.` };
 }
 
 export async function updateMentorSlot(slotId: number, _: FormState, fd: FormData): Promise<FormState> {
-  const me = await requireMentor();
+  const me = await requireMentor(fd);
   const weekday = Number(fd.get("weekday"));
   const times = readTimes(fd);
   if (!(weekday >= 0 && weekday <= 6)) return { error: "Pick a day." };
@@ -106,24 +130,31 @@ export async function updateMentorSlot(slotId: number, _: FormState, fd: FormDat
       me.id,
     );
   });
+  await weeklyChanged(me, `Changed a weekly time. It's now ${weeklyLabel(weekday, visitTimes(times))}`);
   revalidatePath("/", "layout");
   return { message: "Saved." };
 }
 
 export async function removeMentorSlot(fd: FormData) {
-  const me = await requireMentor();
+  const me = await requireMentor(fd);
   const id = Number(fd.get("id"));
   const started = await startedToday(me.id, (e) => e.slotId === id);
-  await tx(async () => {
-    const removed = await run("DELETE FROM mentor_slots WHERE id = ? AND user_id = ?", id, me.id);
-    if (started && removed.changes > 0) await keepToday(me.id, started);
+  const removed = await tx(async () => {
+    const slot = await one<{ weekday: number; start_time: string; end_time: string; until_close: number }>(
+      "DELETE FROM mentor_slots WHERE id = ? AND user_id = ? RETURNING weekday, start_time, end_time, until_close",
+      id,
+      me.id,
+    );
+    if (started && slot) await keepToday(me.id, started);
+    return slot;
   });
+  if (removed) await weeklyChanged(me, `Removed the weekly time ${weeklyLabel(removed.weekday, rowTimes(removed))}`);
   revalidatePath("/", "layout");
 }
 
 /** "Can't come" for one date of a weekly slot. */
 export async function skipMentorSlot(fd: FormData) {
-  const me = await requireMentor();
+  const me = await requireMentor(fd);
   const slotId = Number(fd.get("slot_id"));
   const date = str(fd, "date");
   const slot = await one<{ weekday: number; start_time: string; end_time: string; until_close: number }>(
@@ -146,7 +177,7 @@ export async function skipMentorSlot(fd: FormData) {
  * times, helping one team (or all subteams). Shows in the Calendar.
  */
 export async function addMentorPeriod(_: FormState, fd: FormData): Promise<FormState> {
-  const me = await requireMentor();
+  const me = await requireMentor(fd);
   const start = str(fd, "start_date");
   const end = str(fd, "end_date");
   const weekdays = [...new Set(fd.getAll("weekday").map(Number))].filter((d) => Number.isInteger(d) && d >= 0 && d <= 6).sort();
@@ -185,7 +216,7 @@ export async function addMentorPeriod(_: FormState, fd: FormData): Promise<FormS
 }
 
 export async function removeMentorPeriod(fd: FormData) {
-  const me = await requireMentor();
+  const me = await requireMentor(fd);
   const id = Number(fd.get("id"));
   const p = await one<{ start_date: string; end_date: string; start_time: string; end_time: string; until_close: number }>(
     "SELECT start_date, end_date, start_time, end_time, until_close FROM mentor_periods WHERE id = ? AND user_id = ?",
@@ -207,7 +238,7 @@ export async function removeMentorPeriod(fd: FormData) {
 
 /** "Can't come" for one date of a visit period. */
 export async function skipMentorPeriodDay(fd: FormData) {
-  const me = await requireMentor();
+  const me = await requireMentor(fd);
   const periodId = Number(fd.get("period_id"));
   const date = str(fd, "date");
   const p = await one<{ start_date: string; end_date: string; weekdays: string; start_time: string; end_time: string; until_close: number }>(
@@ -228,7 +259,7 @@ export async function skipMentorPeriodDay(fd: FormData) {
 
 /** Other times for one date of a weekly time or visit period ("I'll stay until close this Sunday"): that date's usual visit is replaced by one of its own. */
 export async function changeMentorVisitDay(date: string, slotId: number | null, periodId: number | null, _: FormState, fd: FormData): Promise<FormState> {
-  const me = await requireMentor();
+  const me = await requireMentor(fd);
   if (!DATE_RE.test(date) || date < today()) return { error: "That visit is over." };
   const times = readTimes(fd);
   if (!times) return { error: TIMES_ERROR };
@@ -256,7 +287,7 @@ export async function changeMentorVisitDay(date: string, slotId: number | null, 
 
 /** A visit on one date, or with "every week" ticked, a weekly time on that date's weekday. */
 export async function addMentorVisit(_: FormState, fd: FormData): Promise<FormState> {
-  const me = await requireMentor();
+  const me = await requireMentor(fd);
   const date = str(fd, "date");
   const times = readTimes(fd);
   if (!DATE_RE.test(date) || date < today()) return { error: "Pick today or a later date." };
@@ -264,8 +295,9 @@ export async function addMentorVisit(_: FormState, fd: FormData): Promise<FormSt
   const note = optStr(fd, "note")?.slice(0, 200);
   if (bool(fd, "every_week")) {
     await addSlot(me.id, weekdayOf(date), times, note);
+    await weeklyChanged(me, `Added a weekly time: ${weeklyLabel(weekdayOf(date), visitTimes(times))}`);
     revalidatePath("/", "layout");
-    return { message: `Added to your weekly times: every ${WEEKDAY_NAMES[weekdayOf(date)]}, ${visitTimes(times)}.` };
+    return { message: `Added to ${me.by ? `${me.name}'s` : "your"} weekly times: every ${WEEKDAY_NAMES[weekdayOf(date)]}, ${visitTimes(times)}.` };
   }
   await run(
     "INSERT INTO mentor_changes (user_id, date, kind, start_time, end_time, until_close, note, created_at) VALUES (?, ?, 'extra', ?, ?, ?, ?, ?)",
@@ -283,7 +315,7 @@ export async function addMentorVisit(_: FormState, fd: FormData): Promise<FormSt
 }
 
 export async function updateMentorVisit(changeId: number, _: FormState, fd: FormData): Promise<FormState> {
-  const me = await requireMentor();
+  const me = await requireMentor(fd);
   const date = str(fd, "date");
   const times = readTimes(fd);
   if (!DATE_RE.test(date) || date < today()) return { error: "Pick today or a later date." };
@@ -322,7 +354,7 @@ export async function updateMentorVisit(changeId: number, _: FormState, fd: Form
 
 /** A mentor fixes the times of one of their own check-ins (a forgotten check-out, say). */
 export async function updateMyVisit(visitId: number, _: FormState, fd: FormData): Promise<FormState> {
-  const me = await requireMentor();
+  const me = await requireSelf();
   const t = readVisitTimes(fd);
   if ("error" in t) return { error: t.error };
   const current = await one<{ check_out: string | null; out_method: string | null }>(
@@ -350,14 +382,14 @@ export async function updateMyVisit(visitId: number, _: FormState, fd: FormData)
 }
 
 export async function deleteMyVisit(visitId: number) {
-  const me = await requireMentor();
+  const me = await requireSelf();
   await run("DELETE FROM visits WHERE id = ? AND user_id = ?", visitId, me.id);
   revalidatePath("/", "layout");
 }
 
 /** Undoes a "can't come" or removes a one-off visit. */
 export async function removeMentorChange(fd: FormData) {
-  const me = await requireMentor();
+  const me = await requireMentor(fd);
   // The visit's own times, or those of the weekly time or period a "can't come" was for.
   const change = await one<{ date: string; kind: "skip" | "extra"; start_time: string | null; end_time: string | null; until_close: number }>(
     `SELECT c.date, c.kind, COALESCE(c.start_time, s.start_time, p.start_time) AS start_time,

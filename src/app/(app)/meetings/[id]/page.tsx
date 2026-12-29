@@ -190,7 +190,11 @@ export default async function MeetingPage({ params, searchParams }: PageProps<"/
 
       {uncovered && (
         <Banner tone="red">
-          <strong>No mentor stays until close ({fmtTime(end)}).</strong> Ask a mentor to mark a visit until close in the Calendar.
+          <strong>No mentor stays until close ({fmtTime(end)}).</strong> Ask a mentor to mark a visit until close, or{" "}
+          <Link href={`/calendar?view=day&date=${meeting.date}#mentors`} className="font-medium underline">
+            mark it for them in the Calendar
+          </Link>
+          .
         </Banner>
       )}
       {meeting.notes && <Banner tone="blue">{meeting.notes}</Banner>}

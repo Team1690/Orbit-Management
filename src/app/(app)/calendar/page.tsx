@@ -650,6 +650,11 @@ export default async function CalendarPage({
             meetings={dayMeetings}
             nameOf={nameOf}
             subteamOf={(id) => teamsOf(id).join(", ")}
+            mentors={
+              seesAll && !meetingsOnly && date >= t
+                ? [...people.values()].filter((p) => p.role === "mentor" && p.id !== user.id)
+                : []
+            }
             reasons={seesAll || myTeams.size > 0}
             me={user.id}
           />
@@ -768,6 +773,7 @@ function DayPlans({
   meetings,
   nameOf,
   subteamOf,
+  mentors,
   reasons,
   me,
 }: {
@@ -780,6 +786,8 @@ function DayPlans({
   meetings: Meeting[];
   nameOf: (id: number) => string;
   subteamOf: (id: number) => string;
+  /** For captains and lead mentors, today or later: the mentors whose visits they can mark and change. */
+  mentors: { id: number; name: string }[];
   /** Captains, lead mentors, mentors and subteam leads see others' reasons; everyone sees their own. */
   reasons: boolean;
   me: number;
@@ -787,8 +795,9 @@ function DayPlans({
   const coming = visits.filter((e) => !e.skipped).length;
   return (
     <>
-      {visits.length > 0 && (
+      {(visits.length > 0 || mentors.length > 0) && (
         <Card title={`Mentors coming (${coming})`}>
+          <div id="mentors" />
           <ul className="space-y-2.5">
             {visits.map((e) => (
               <li
@@ -818,9 +827,19 @@ function DayPlans({
                   !meetings.some((m) => visitDuring(e, m)) && (
                   <EntryActions entry={e} date={date} />
                 )}
+                {mentors.some((p) => p.id === e.mentorId) && (
+                  <EntryActions entry={e} date={date} mentorId={e.mentorId} />
+                )}
               </li>
             ))}
           </ul>
+          {mentors.length > 0 && (
+            <div className={visits.length ? "mt-4" : ""}>
+              <Reveal label="Mark a visit for a mentor">
+                <AddVisitForm date={date} minDate={date} mentors={mentors} button="Mark the visit" />
+              </Reveal>
+            </div>
+          )}
         </Card>
       )}
       {away.length > 0 && (

@@ -397,7 +397,7 @@ export default async function DashboardPage({ searchParams }: PageProps<"/dashbo
               </Link>
             </span>
           ))}
-          . Ask a mentor to mark a visit until close in the Calendar.
+          . Ask a mentor to mark a visit until close in the Calendar, or mark it there for them.
         </Banner>
       )}
 

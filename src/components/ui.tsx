@@ -145,8 +145,14 @@ export function Field({ label, children, hint, className = "" }: { label: string
   );
 }
 
-/** A round profile picture, or initials without one. Pages use PersonAvatar, which looks the picture up. */
-export function Avatar({ name, size = 36, photo }: { name: string; size?: number; photo?: string | null }) {
+/** From this size on, a picture is on its own (a profile), not in a row that is a link or button itself. */
+const LARGE_AVATAR = 64;
+
+/**
+ * A round profile picture, or initials without one. Pages use PersonAvatar, which looks the picture up.
+ * Tapping a picture shows it big (photo-viewer.tsx), unless `zoom` is off.
+ */
+export function Avatar({ name, size = 36, photo, zoom = true }: { name: string; size?: number; photo?: string | null; zoom?: boolean }) {
   if (photo) {
     return (
       <img
@@ -155,7 +161,9 @@ export function Avatar({ name, size = 36, photo }: { name: string; size?: number
         width={size}
         height={size}
         loading="lazy"
-        className="inline-block shrink-0 rounded-full bg-slate-100 object-cover"
+        {...(zoom && { "data-photo-of": name })}
+        {...(zoom && size >= LARGE_AVATAR && { role: "button", tabIndex: 0, "aria-label": `Show ${name}'s picture bigger` })}
+        className={`inline-block shrink-0 rounded-full bg-slate-100 object-cover ${zoom ? "cursor-zoom-in" : ""}`}
         style={{ width: size, height: size }}
       />
     );

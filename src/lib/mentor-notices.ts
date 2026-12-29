@@ -11,13 +11,41 @@ import { getSettings } from "./settings";
 // Mentors' announced visits (mentors.ts) reaching people:
 //   notifyMentorScheduleChange  a mentor says they can't come on a date, can come after all, or adds,
 //                               moves or cancels an extra visit: captains, lead mentors with captain alerts
-//                               on, and the subteam leads of the mentor's subteams hear about it
+//                               on, and the subteam leads of the mentor's subteams hear about it. When a captain
+//                               or lead mentor did it for them (`by`), so does the mentor, and not whoever did it
 //   sendMentorVisitReminders    each mentor, `mentor_reminder_hours` before each visit they announced
 //                               (not 22:00–07:00; one due at night waits for the morning). Called every minute.
 
 const HOUR = 3_600_000;
 const QUIET_START = 22;
 const QUIET_END = 7;
+
+/** What each change is called in the mentor's own notification, before the date. */
+const FOR_THE_MENTOR = {
+  "can't come": "Marked that you can't come",
+  "is coming": "Added a visit:",
+  "is coming from": "Added visits from",
+  "cancelled the visits from": "Cancelled your visits from",
+  "changed their times for": "Changed your times for",
+  "moved a visit to": "Moved a visit to",
+  "is coming after all": "Marked that you're coming after all",
+  "isn't coming after all": "Cancelled your visit",
+  "is away from": "Added an absence from",
+};
+
+/** Tells a mentor what a captain or lead mentor changed in their schedule for them. */
+export async function tellMentor(mentorId: number, by: string, what: string, url: string, tag: string) {
+  const sent = await pushToUsers([mentorId], {
+    title: `${by} changed your planned visits`,
+    body: `${what} Not right? Tell them, or change it in the Calendar.`,
+    url,
+    tag: `mentor-plan-mine-${tag}`,
+  }).catch((err) => {
+    console.error("[orbit] mentor plan push failed", err);
+    return 0;
+  });
+  console.info(`[orbit] mentor ${mentorId} told about a change to their visits: sent to ${sent} devices`);
+}
 
 /** Captains, lead mentors with captain alerts on, and the leads of the mentor's subteams; not the mentor. */
 async function scheduleAudience(mentorId: number) {
@@ -35,11 +63,23 @@ async function scheduleAudience(mentorId: number) {
   return rows.map((r) => r.id);
 }
 
-/** "Yossi Ben-Ami can't come Sunday", etc. `what` follows the name; `date` is the visit's day. */
-export async function notifyMentorScheduleChange(mentor: { id: number; name: string }, what: string, date: string, body: string) {
-  const to = await scheduleAudience(mentor.id);
-  const title = `${mentor.name} ${what} ${relativeDay(date).replace(/^(Today|Tomorrow)$/, (d) => d.toLowerCase())}`;
-  const sent = await pushToUsers(to, { title, body, url: `/calendar?view=day&date=${date}`, tag: `mentor-plan-${mentor.id}-${date}` }).catch((err) => {
+/**
+ * "Yossi Ben-Ami can't come Sunday", etc. `what` follows the name; `date` is the visit's day. `by`: the captain
+ * or lead mentor who changed it for the mentor.
+ */
+export async function notifyMentorScheduleChange(
+  mentor: { id: number; name: string; by?: { id: number; name: string } | null },
+  what: keyof typeof FOR_THE_MENTOR,
+  date: string,
+  body: string,
+) {
+  const by = mentor.by;
+  const to = (await scheduleAudience(mentor.id)).filter((id) => id !== by?.id);
+  const day = relativeDay(date).replace(/^(Today|Tomorrow)$/, (d) => d.toLowerCase());
+  const title = `${mentor.name} ${what} ${day}`;
+  const url = `/calendar?view=day&date=${date}`;
+  if (by) await tellMentor(mentor.id, by.name, `${FOR_THE_MENTOR[what]} ${day}. ${body}`, url, date);
+  const sent = await pushToUsers(to, { title, body: by ? `${body} Set by ${by.name}.` : body, url, tag: `mentor-plan-${mentor.id}-${date}` }).catch((err) => {
     console.error("[orbit] mentor schedule push failed", err);
     return 0;
   });

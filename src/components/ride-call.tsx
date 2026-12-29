@@ -152,7 +152,7 @@ export function RideCall({ initial }: { initial: State }) {
           <span className="relative flex">
             <span className="absolute inline-flex size-full animate-ping rounded-full bg-white opacity-40" />
             <span className="relative rounded-full ring-4 ring-white">
-              <Avatar name={call.driver} photo={call.photo} size={144} />
+              <Avatar name={call.driver} photo={call.photo} size={144} zoom={false} />
             </span>
           </span>
           <div>

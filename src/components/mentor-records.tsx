@@ -5,7 +5,7 @@ import { MEETING_CANCELLED, visitTimes, type PlanEntry } from "@/lib/mentors";
 import type { VisitRecord } from "@/lib/mentor-attendance";
 import { tz } from "@/lib/settings";
 import { zonedToUtc } from "@/lib/timeutil";
-import { EntryBadges, skipLabel } from "./mentor-visits";
+import { EntryActions, EntryBadges, skipLabel } from "./mentor-visits";
 
 /** How each planned visit went (lib/mentor-attendance.ts): when they came, against when they said they would. */
 export function VisitRecords({ records, link = false, empty }: { records: VisitRecord[]; /** Link to the meetings' pages (captains and lead mentors). */ link?: boolean; empty: string }) {
@@ -55,19 +55,20 @@ export function VisitRecords({ records, link = false, empty }: { records: VisitR
   );
 }
 
-/** Upcoming visits, one line each. */
-export function ScheduledVisits({ visits, empty }: { visits: (PlanEntry & { date: string })[]; empty: React.ReactNode }) {
+/** A mentor's upcoming visits, one line each. With mentorId, captains and lead mentors can change them. */
+export function ScheduledVisits({ visits, empty, mentorId }: { visits: (PlanEntry & { date: string })[]; empty: React.ReactNode; mentorId?: number }) {
   if (visits.length === 0) return <Empty>{empty}</Empty>;
   return (
     <ul className="divide-y divide-slate-100">
       {visits.map((v) => (
         <li key={`${v.date}-${v.key}`} className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-sm">
-          <span className={v.skipped ? "text-slate-400 line-through" : ""}>
-            {relativeDay(v.date)} · <span className="tabular-nums">{visitTimes(v)}</span>
-          </span>
-          <span className="flex flex-wrap gap-1">
+          <span className="flex flex-wrap items-center gap-1.5">
+            <span className={v.skipped ? "text-slate-400 line-through" : ""}>
+              {relativeDay(v.date)} · <span className="tabular-nums">{visitTimes(v)}</span>
+            </span>
             <EntryBadges entry={v} />
           </span>
+          {mentorId !== undefined && <EntryActions entry={v} date={v.date} mentorId={mentorId} />}
         </li>
       ))}
     </ul>

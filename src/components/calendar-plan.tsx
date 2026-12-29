@@ -1,21 +1,15 @@
 import { addAbsence, deleteAbsence } from "@/actions/absences";
-import { addMentorPeriod, removeMentorPeriod } from "@/actions/mentors";
 import { deleteStandingLate, saveStandingLate } from "@/actions/standing-lates";
 import { ActionForm, ConfirmButton, SubmitButton } from "@/components/client";
-import { AddVisitForm, WeeklyTimes } from "@/components/mentor-visits";
-import { LeaveInput, TimeInput } from "@/components/time-input";
+import { AddVisitForm, VisitPeriods, WeeklyTimes } from "@/components/mentor-visits";
+import { TimeInput } from "@/components/time-input";
 import { Card, Field } from "@/components/ui";
 import { upcomingAbsences } from "@/lib/absences";
 import { audienceMember, slotExpects } from "@/lib/audience";
 import { fmtDate } from "@/lib/format";
 import { listSchedule, slotDays } from "@/lib/meetings";
-import { EXTRA_TEAMS, SUBTEAMS, type Member } from "@/lib/members";
-import {
-  mentorPeriods,
-  mentorSlots,
-  periodDaysLabel,
-  rowTimes,
-} from "@/lib/mentors";
+import type { Member } from "@/lib/members";
+import { mentorPeriods, mentorSlots } from "@/lib/mentors";
 import { today } from "@/lib/periods";
 import { standingLatesOf } from "@/lib/standing-lates";
 
@@ -23,8 +17,6 @@ import { standingLatesOf } from "@/lib/standing-lates";
 // form to add one. Mentors plan their visits here (weekly times, visit periods, single visits), which
 // is how they come to weekly meetings; students, coming late to a weekly meeting every time. Planned
 // absences are for everyone.
-
-const DAY_LETTERS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 function RemoveButton({
   action,
@@ -122,100 +114,7 @@ export async function CalendarPlan({ me }: { me: Member }) {
               week, your times and who you&apos;re helping. It shows in
               the Calendar, and the captains hear about it.
             </p>
-            {periods.length > 0 && (
-              <PlanList>
-                {periods.map((p) => (
-                  <PlanItem
-                    key={p.id}
-                    title={range(p.start_date, p.end_date)}
-                    detail={`${periodDaysLabel(p.weekdays)} ${rowTimes(p)} · Helping ${p.team ?? "all subteams"}${p.note ? ` · ${p.note}` : ""}`}
-                    remove={
-                      <RemoveButton
-                        action={removeMentorPeriod}
-                        id={p.id}
-                        message="Remove this visit period? The captains are told."
-                      />
-                    }
-                  />
-                ))}
-              </PlanList>
-            )}
-            <ActionForm
-              action={addMentorPeriod}
-              className="grid grid-cols-2 gap-3"
-            >
-              <Field label="First day">
-                <input
-                  name="start_date"
-                  type="date"
-                  min={t}
-                  defaultValue={t}
-                  required
-                  className="input"
-                />
-              </Field>
-              <Field label="Last day">
-                <input
-                  name="end_date"
-                  type="date"
-                  min={t}
-                  defaultValue={t}
-                  required
-                  className="input"
-                />
-              </Field>
-              <fieldset className="col-span-2">
-                <legend className="label">Days of the week</legend>
-                <div className="flex flex-wrap gap-1.5">
-                  {DAY_LETTERS.map((d, i) => (
-                    <label
-                      key={d}
-                      className="flex cursor-pointer items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-sm has-checked:border-brand-500 has-checked:bg-brand-50"
-                    >
-                      <input
-                        type="checkbox"
-                        name="weekday"
-                        value={i}
-                        className="accent-brand-600"
-                      />
-                      {d}
-                    </label>
-                  ))}
-                </div>
-              </fieldset>
-              <Field label="Arrive">
-                <TimeInput name="start_time" defaultValue="16:00" required />
-              </Field>
-              <LeaveInput defaultValue="19:00" />
-              <Field label="Helping" className="col-span-2">
-                <select name="team" className="input" defaultValue="">
-                  <option value="">All subteams</option>
-                  <optgroup label="Subteams">
-                    {SUBTEAMS.map((st) => (
-                      <option key={st}>{st}</option>
-                    ))}
-                  </optgroup>
-                  <optgroup label="Other teams">
-                    {EXTRA_TEAMS.map((st) => (
-                      <option key={st}>{st}</option>
-                    ))}
-                  </optgroup>
-                </select>
-              </Field>
-              <Field label="Note (optional)" className="col-span-2">
-                <input
-                  name="note"
-                  maxLength={200}
-                  placeholder="e.g. Build season, helping with the arm"
-                  className="input"
-                />
-              </Field>
-              <div className="col-span-2">
-                <SubmitButton pendingText="Saving…">
-                  Add visit period
-                </SubmitButton>
-              </div>
-            </ActionForm>
+            <VisitPeriods periods={periods} minDate={t} />
           </Card>
         )}
 

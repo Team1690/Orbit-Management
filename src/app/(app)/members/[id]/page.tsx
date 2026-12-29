@@ -3,17 +3,18 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { addNote, addVisit, deleteNote, deleteVisit, makeInviteLink, updateVisit } from "@/actions/members";
 import { captainCheckIn, captainCheckOut } from "@/actions/presence";
-import { ActionForm, ConfirmButton, SubmitButton } from "@/components/client";
+import { ActionForm, ConfirmButton, Reveal, SubmitButton } from "@/components/client";
 import { PersonAvatar } from "@/components/person-avatar";
 import { AttendanceBadge, Badge, Card, Empty, Field, PageHeader, Stat } from "@/components/ui";
 import { ScheduledVisits, VisitRecords } from "@/components/mentor-records";
+import { AddVisitForm, VisitPeriods, WeeklyTimes } from "@/components/mentor-visits";
 import { computeAttendance, summaryFor } from "@/lib/attendance";
 import { requireStaff } from "@/lib/auth";
 import { fmtDate, fmtDateTime, fmtDay, fmtDuration, fmtHours, fmtTime, pct } from "@/lib/format";
 import { rsvpDetail } from "@/lib/late-by";
-import { WEEKDAY_NAMES, meetingWindow, meetingsBetween, slotDays } from "@/lib/meetings";
+import { meetingWindow, meetingsBetween, slotDays } from "@/lib/meetings";
 import { mentorRecords, recordTotals, periodTotals } from "@/lib/mentor-attendance";
-import { MEETING_CANCELLED, mentorPeriods, mentorPlan, mentorSlots, periodDaysLabel, rowTimes } from "@/lib/mentors";
+import { MEETING_CANCELLED, mentorPeriods, mentorPlan, mentorSlots } from "@/lib/mentors";
 import { MachineBadges, subjectsText } from "@/components/member-fields";
 import { getMember, notesFor, hasRoleBadge, machineTagLabel, roleLabel, type Member } from "@/lib/members";
 import { currentPeriod, listSeasons, seasonPeriod, thisWeek, today } from "@/lib/periods";
@@ -251,31 +252,30 @@ export default async function MemberPage({ params }: PageProps<"/members/[id]">)
 
           {isMentor && (
             <Card title="Scheduled visits" actions={<span className="text-xs text-slate-500">Next 4 weeks</span>}>
-              <ScheduledVisits visits={scheduled} empty="No visits scheduled." />
-              {(weeklyTimes.length > 0 || periods.length > 0) && (
-                <div className="mt-3 border-t border-slate-100 pt-3 text-sm">
-                  <div className="mb-1 text-xs font-semibold tracking-wide text-slate-500 uppercase">Every week and longer periods</div>
-                  <ul className="space-y-0.5">
-                    {weeklyTimes.map((w) => (
-                      <li key={w.id}>
-                        <span className="font-medium">{WEEKDAY_NAMES[w.weekday]}</span> {rowTimes(w)}
-                        {w.note && <span className="text-slate-500"> · {w.note}</span>}
-                      </li>
-                    ))}
-                    {periods.map((p) => (
-                      <li key={`p-${p.id}`}>
-                        <span className="font-medium">
-                          {fmtDate(p.start_date)} – {fmtDate(p.end_date)}
-                        </span>{" "}
-                        {periodDaysLabel(p.weekdays)} {rowTimes(p)}
-                        <span className="text-slate-500">
-                          {" "}
-                          · Helping {p.team ?? "all subteams"}
-                          {p.note && ` · ${p.note}`}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
+              <ScheduledVisits visits={scheduled} empty="No visits scheduled." mentorId={m.active ? id : undefined} />
+              {!!m.active && (
+                <div className="mt-3 border-t border-slate-100 pt-4">
+                  <p className="mb-3 text-sm text-slate-600">
+                    {id === me.id
+                      ? "Your visits, as in the Calendar."
+                      : `Plan visits for ${m.name}, the way mentors do in their Calendar. They get a notification about every change.`}
+                  </p>
+                  <div className="space-y-4">
+                    <div>
+                      <h3 className="label">Weekly times</h3>
+                      <WeeklyTimes slots={weeklyTimes} mentorId={id} />
+                    </div>
+                    <div>
+                      <h3 className="label">Visit periods</h3>
+                      <VisitPeriods periods={periods} minDate={t} mentorId={id} />
+                    </div>
+                    <div>
+                      <h3 className="label">One visit</h3>
+                      <Reveal label="Add a visit">
+                        <AddVisitForm minDate={t} mentorId={id} />
+                      </Reveal>
+                    </div>
+                  </div>
                 </div>
               )}
             </Card>
