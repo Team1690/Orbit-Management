@@ -430,8 +430,8 @@ export default async function MeetingPage({ params, searchParams }: PageProps<"/
                 className="col-span-2"
                 hint={
                   week &&
-                  (meeting.own_title
-                    ? `Renamed by hand. Empty it to name the meeting after ${week.name} again.`
+                  (meeting.base_title === null
+                    ? `This meeting has its own name. Empty it to name the meeting after ${week.name}.`
                     : `Named after ${week.name}, in the Calendar. Type another title to use that one instead.`)
                 }
               >

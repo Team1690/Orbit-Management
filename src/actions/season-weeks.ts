@@ -30,14 +30,15 @@ async function readWeek(fd: FormData, id?: number) {
 async function saved(w: { start: string; end: string }, done: string): Promise<FormState> {
   await syncWeekSubteams();
   revalidatePath("/", "layout");
-  const { named, subteams } = (await one<{ named: number; subteams: number }>(
-    `SELECT COUNT(*) FILTER (WHERE base_title IS NOT NULL) AS named, COUNT(*) FILTER (WHERE audience LIKE '%"week":true%') AS subteams
+  const { named, own, subteams } = (await one<{ named: number; own: number; subteams: number }>(
+    `SELECT COUNT(*) FILTER (WHERE base_title IS NOT NULL) AS named, COUNT(*) FILTER (WHERE base_title IS NULL AND schedule_id IS NOT NULL) AS own, COUNT(*) FILTER (WHERE audience LIKE '%"week":true%') AS subteams
        FROM meetings WHERE date BETWEEN ? AND ? AND cancelled = 0`,
     w.start,
     w.end,
   ))!;
   const parts = [
-    named > 0 && (named === 1 ? "Its open weekly meeting is named after it." : `Its ${named} open weekly meetings are named after it.`),
+    named > 0 && (named === 1 ? "One weekly meeting is named after it." : `${named} weekly meetings are named after it.`),
+    own > 0 && (own === 1 ? "One closed or already named weekly meeting keeps its name." : `${own} closed or already named weekly meetings keep their names.`),
     subteams > 0 && (subteams === 1 ? "One meeting is for its main subteams." : `${subteams} meetings are for its main subteams.`),
   ].filter(Boolean);
   if (parts.length) return { message: [done, ...parts].join(" ") };

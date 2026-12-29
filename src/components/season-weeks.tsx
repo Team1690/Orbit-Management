@@ -4,6 +4,7 @@ import { ConfirmButton, Reveal } from "@/components/client";
 import { SeasonWeekForm } from "@/components/season-week-form";
 import { Card } from "@/components/ui";
 import { fmtDate } from "@/lib/format";
+import { DEFAULT_TITLE } from "@/lib/meeting-title";
 import type { SeasonWeek } from "@/lib/season-weeks";
 import { addDays } from "@/lib/timeutil";
 
@@ -83,7 +84,8 @@ export function SeasonWeeksCard({ weeks, suggest }: { weeks: SeasonWeek[]; sugge
       <Card title="Season weeks">
         <p className="mb-3 text-sm text-slate-600">
           Give a week a name, like &quot;Prototype week&quot;, and its main subteams. Everyone sees it across the top of those days, and the open weekly and daily
-          meetings in it are named Prototype week 1, Prototype week 2 and so on. Closed, one-off and cancelled meetings keep their own names. For a meeting just for
+          meetings in it that are just called &quot;{DEFAULT_TITLE}&quot; are named Prototype week 1, Prototype week 2 and so on. Meetings you gave another name keep it,
+          and so do closed, one-off and cancelled ones. For a meeting just for
           the main subteams, add a weekly or daily one for &quot;Subteam(s) of the week&quot; in{" "}
           <Link href="/meetings#new-slot" className="link">
             Meetings

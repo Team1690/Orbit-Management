@@ -62,7 +62,7 @@ export const metadata: Metadata = { title: "Calendar" };
 // mentors and subteam leads their subteams'; everyone their own. Below, the
 // "Plan ahead" panel (calendar-plan.tsx) adds absences, standing lates and mentors' visits.
 // Mentors mark their visits to weekly meetings here: the day view has the form on each one. Captains, lead
-// mentors and mentors see the weekly meetings where no mentor is marked "until close" in red.
+// mentors and mentors see the weekly meetings where no mentor stays until close in red.
 // The Info center only looks: the meetings that aren't closed, and every mentor who's coming.
 // "Meetings only" hides what's on top of the meetings: mentors coming, absences and standing lates. The red of a
 // meeting without a mentor until close stays: it's about the meeting.
@@ -889,7 +889,7 @@ function DayMeeting({
   /** Expected at this meeting: shows their own answer. */
   expected: boolean;
   volunteered: boolean;
-  /** No mentor is marked "until close" (shown to captains, lead mentors and mentors). */
+  /** No mentor stays until close (shown to captains, lead mentors and mentors). */
   uncovered: boolean;
   /** For mentors at a weekly meeting: their visits that day, instead of an answer. */
   myVisits: PlanEntry[] | null;
@@ -935,7 +935,7 @@ function DayMeeting({
       {myVisits && <MyVisitAt meeting={m} entries={myVisits} today={t} />}
       {uncovered && myVisits?.some((e) => !e.skipped && visitDuring(e, m) && e.end >= m.end_time) && (
         <p className="mt-2 text-xs text-rose-700">
-          Closing this meeting? Change your visit to &quot;Until close&quot;: a leaving time doesn&apos;t count.
+          Closing this meeting? Change your visit to &quot;Until close&quot;, or to leave more than an hour after it ends.
         </p>
       )}
       {staff && (

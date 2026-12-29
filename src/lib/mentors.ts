@@ -1,7 +1,7 @@
 import { all, one, run, tx } from "./db";
 import { isWeekly, meetingWindow, type Meeting } from "./meetings";
 import { getSettings, tz } from "./settings";
-import { addDays, localParts, weekdayOf, zonedToUtc } from "./timeutil";
+import { addDays, localParts, minutesOf, weekdayOf, zonedToUtc } from "./timeutil";
 
 // Mentors announce when they'll come: regular weekly slots, visit periods (a range of dates, on
 // some weekdays, helping one subteam or all of them), plus exceptions for a single date ("can't come
@@ -372,8 +372,11 @@ export function plannedVisits(entries: PlanEntry[]): PlannedVisit[] {
 type Times = Pick<Meeting, "start_time" | "end_time">;
 /** Whether a visit (or plan entry) falls during a meeting on the same day. */
 export const visitDuring = (v: { start: string; end: string }, m: Times) => v.start < m.end_time && v.end > m.start_time;
-/** Whether the mentor closes the meeting: only a visit marked "until close" counts, not a leaving time at its end or later. */
-export const staysUntilClose = (v: VisitTimes, m: Times) => visitDuring(v, m) && v.untilClose;
+/** A mentor who leaves more than this many minutes after a meeting ends is there until it closes. */
+const CLOSING_MARGIN = 60;
+/** Whether the mentor closes the meeting: their visit is marked "until close", or goes on for more than an hour after it ends. */
+export const staysUntilClose = (v: VisitTimes, m: Times) =>
+  visitDuring(v, m) && (v.untilClose || minutesOf(v.end) - minutesOf(m.end_time) > CLOSING_MARGIN);
 
 /** Sunday to Thursday, a weekly meeting that ends before this needs no mentor until close. */
 const CLOSING_NEEDED_FROM = "16:00";

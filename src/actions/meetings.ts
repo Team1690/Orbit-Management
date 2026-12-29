@@ -12,6 +12,7 @@ import { WEEKDAY_NAMES, ensureScheduledMeetings, getMeeting, setRsvp, syncWeekSu
 import { EXTRA_TEAMS, SUBTEAMS } from "@/lib/members";
 import { today } from "@/lib/periods";
 import { sendRsvpNotifications } from "@/lib/rsvp-reminders";
+import { DEFAULT_TITLE } from "@/lib/meeting-title";
 import { nameWeekMeetings, seasonWeekOn } from "@/lib/season-weeks";
 import { getSettings } from "@/lib/settings";
 import { addDays } from "@/lib/timeutil";
@@ -73,7 +74,7 @@ async function skipSlotDate(m: Meeting) {
 }
 
 function readMeeting(fd: FormData) {
-  const title = str(fd, "title") || "Team meeting";
+  const title = str(fd, "title") || DEFAULT_TITLE;
   const date = str(fd, "date");
   const start = str(fd, "start_time");
   const end = str(fd, "end_time");
@@ -140,15 +141,14 @@ export async function createMeeting(_: FormState, fd: FormData): Promise<FormSta
 
 /**
  * A weekly meeting's title after its form was saved. In a season week, a title typed by hand stays, and an
- * emptied one goes back to the week's name (nameWeekMeetings does the rest). The form says what the title was,
+ * emptied one gets the default name, which the week replaces with its own (nameWeekMeetings). The form says what the title was,
  * since the week can have renumbered the meeting while it was open.
  */
-async function weeklyTitle(current: Meeting, fd: FormData) {
+function weeklyTitle(current: Meeting, fd: FormData) {
   const typed = str(fd, "title");
   if (typed === str(fd, "title_was") || typed === current.title) return { title: current.title, base: current.base_title, own: !!current.own_title };
   if (typed) return { title: typed, base: null, own: true };
-  const rule = await one<{ title: string }>("SELECT title FROM schedule WHERE id = ?", current.schedule_id);
-  return { title: current.base_title ?? rule?.title ?? "Team meeting", base: null, own: false };
+  return { title: DEFAULT_TITLE, base: null, own: false };
 }
 
 export async function updateMeeting(id: number, _: FormState, fd: FormData): Promise<FormState> {
@@ -168,7 +168,7 @@ export async function updateMeeting(id: number, _: FormState, fd: FormData): Pro
   }
   // A meeting whose weekly slot was deleted still counts in its season week.
   const weekNames = !oneOff || current.base_title !== null;
-  const named = weekNames ? await weeklyTitle(current, fd) : { title: m.title, base: null, own: false };
+  const named = weekNames ? weeklyTitle(current, fd) : { title: m.title, base: null, own: false };
   if (v) {
     await tx(async () => {
       await saveVolunteerSlots(id, v.slots);
@@ -303,7 +303,7 @@ export async function addScheduleRule(_: FormState, fd: FormData): Promise<FormS
   const last = daily ? str(fd, "end_date") : null;
   const start = str(fd, "start_time");
   const end = str(fd, "end_time");
-  const title = str(fd, "title") || "Team meeting";
+  const title = str(fd, "title") || DEFAULT_TITLE;
   const appliesValue = str(fd, "applies");
   const applies = appliesValue === "in_season" || appliesValue === "off_season" ? appliesValue : "all";
   if (weekday !== null && !(weekday >= 0 && weekday <= 6)) return { error: "Pick a day." };

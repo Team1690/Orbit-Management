@@ -28,6 +28,7 @@ import {
   type Ride,
 } from "@/lib/rides";
 import { getSettings } from "@/lib/settings";
+import { minutesOf } from "@/lib/timeutil";
 
 export const metadata: Metadata = { title: "Rides" };
 
@@ -36,13 +37,12 @@ export const maxDuration = 60;
 
 const BUSES = Object.keys(BUS_ROUTES) as BusKind[];
 
-const toMin = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
 const hhmm = (x: number) => `${String(Math.floor(x / 60)).padStart(2, "0")}:${String(x % 60).padStart(2, "0")}`;
 
 /** Leaving times to pick from: every 15 minutes from the start until 2 hours after the end. */
 function leaveTimes(m: Meeting, current: string | null) {
   const times: string[] = [];
-  for (let x = Math.ceil(toMin(m.start_time) / 15) * 15; x <= Math.min(toMin(m.end_time) + 120, 23 * 60 + 45); x += 15) times.push(hhmm(x));
+  for (let x = Math.ceil(minutesOf(m.start_time) / 15) * 15; x <= Math.min(minutesOf(m.end_time) + 120, 23 * 60 + 45); x += 15) times.push(hhmm(x));
   if (current && !times.includes(current)) times.push(current);
   return times.sort();
 }

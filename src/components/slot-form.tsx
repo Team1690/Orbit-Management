@@ -7,6 +7,7 @@ import { ActionForm, SubmitButton } from "@/components/client";
 import { ClosedField } from "@/components/closed-field";
 import { TimeInput, useFormReset } from "@/components/time-input";
 import { Field } from "@/components/ui";
+import { DEFAULT_TITLE } from "@/lib/meeting-title";
 
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
@@ -74,8 +75,8 @@ export function SlotForm({ students, daily = false, date, today }: { students: {
       <Field label="End">
         <TimeInput name="end_time" defaultValue="20:00" required />
       </Field>
-      <Field label="Title" className="col-span-2">
-        <input name="title" defaultValue="Team meeting" className="input" />
+      <Field label="Title" className="col-span-2" hint={`Leave it as "${DEFAULT_TITLE}" to name open meetings after their season week. Any other title stays.`}>
+        <input name="title" defaultValue={DEFAULT_TITLE} className="input" />
       </Field>
       <Field label="Reminder (hours before)" className="col-span-2" hint="Notifies everyone invited, except those who said they can't come. Leave empty for no reminder.">
         <input name="reminder_hours" type="number" min={1} max={168} placeholder="e.g. 2" className="input" />

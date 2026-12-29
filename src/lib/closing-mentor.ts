@@ -6,8 +6,9 @@ import { pushToCaptains } from "./push";
 import { getSettings } from "./settings";
 import { addDays, localParts } from "./timeutil";
 
-// A weekly meeting needs a mentor whose visit is marked "until close", unless it ends before 16:00 on a Sunday to
-// Thursday (needsClosingMentor in mentors.ts). One without is flagged red for
+// A weekly meeting needs a mentor whose visit is marked "until close" or goes on for more than an hour after it ends
+// (staysUntilClose in mentors.ts), unless it ends before 16:00 on a Sunday to Thursday (needsClosingMentor). One
+// without is flagged red for
 // captains and lead mentors wherever they see it, and `closing_alert_hours` before the start they get an
 // alert: in the app, and as a notification (lead mentors, if their captain alerts are on). If the last
 // mentor staying until close cancels after that, they get it right away; if one is found and cancels again,
@@ -43,7 +44,7 @@ export async function checkClosingMentors(now = new Date()) {
     const { start, end } = meetingWindow(m);
     const title = `No mentor until close: ${m.title}, ${relativeDay(m.date)} ${fmtTime(start)}`;
     const body = coming.length
-      ? `Nobody is marked "until close" (${fmtTime(end)}). Coming: ${coming.map((v) => `${v.name} (${visitTimes(v)})`).join(", ")}.`
+      ? `Nobody stays until close (${fmtTime(end)}). Coming: ${coming.map((v) => `${v.name} (${visitTimes(v)})`).join(", ")}.`
       : `No mentor has a visit planned for it (${fmtTime(start)}–${fmtTime(end)}).`;
     await run("INSERT INTO alerts (kind, meeting_id, title, body, created_at) VALUES ('no_closing_mentor', ?, ?, ?, ?)", m.id, title, body, now.toISOString());
     const sent = await pushToCaptains({ title, body, url: `/meetings/${m.id}`, tag: `closing-${m.id}` }).catch((err) => {

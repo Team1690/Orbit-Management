@@ -156,7 +156,7 @@ await db.transaction(async (q) => {
   for (const weekday of [0, 2, 4]) {
     rules.push({ id: await insertRule(weekday, "16:00", "20:00", "Team meeting", "off_season", addDays(today, -1)), weekday });
   }
-  for (const weekday of [0, 1, 2, 3, 4]) await insertRule(weekday, "15:30", "21:00", "Build season meeting", "in_season", addDays(today, 21));
+  for (const weekday of [0, 1, 2, 3, 4]) await insertRule(weekday, "15:30", "21:00", "Team meeting", "in_season", addDays(today, 21));
   await insertRule(5, "09:00", "13:00", "Friday build day", "in_season", addDays(today, 21));
 
   const insertMeeting = insert(

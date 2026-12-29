@@ -3,6 +3,7 @@ import { all, one, run } from "./db";
 import { LATE_BY_OPTIONS } from "./late-by";
 import { meetingWindow, setRsvp, type Meeting, type ScheduleRule } from "./meetings";
 import { today } from "./periods";
+import { minutesOf } from "./timeutil";
 
 // Standing late arrivals: someone always comes late to one weekly slot (say, an hour late to the
 // Monday 16:00 meeting, because of a class). They pick the slot, the time they arrive and a reason.
@@ -32,11 +33,9 @@ export function getStandingLate(id: number) {
   return one<StandingLate>("SELECT * FROM standing_lates WHERE id = ?", id);
 }
 
-const minutes = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
-
 /** The RSVP "late by" for arriving at `arrive` to a meeting starting at `start`: the next option up (see late-by.ts). */
 export function lateByFor(start: string, arrive: string) {
-  const late = minutes(arrive) - minutes(start);
+  const late = minutesOf(arrive) - minutesOf(start);
   return LATE_BY_OPTIONS.find((o) => o >= late) ?? LATE_BY_OPTIONS[LATE_BY_OPTIONS.length - 1];
 }
 
