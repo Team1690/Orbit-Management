@@ -6,7 +6,7 @@ import { getMeeting, type Meeting } from "./meetings";
 import { listMembers } from "./members";
 import { photoUrl } from "./photos";
 import { pushToUsers } from "./push";
-import { dayOf, expectedRiders, leaveAt, leavingLabel, notifyRide, offerSeats, rideAreas, ridesFor, ridesUrl, type RideKind } from "./rides";
+import { carLeft, dayOf, expectedRiders, leaveAt, leavingLabel, notifyRide, offerSeats, rideAreas, ridesFor, ridesUrl, type RideKind } from "./rides";
 import { getSettings } from "./settings";
 import { localParts } from "./timeutil";
 
@@ -18,7 +18,8 @@ import { localParts } from "./timeutil";
 //   not signed up yet                                    asked_at is set: a seat is saved for them until they
 //                                                        answer, and they're asked again every hour
 //   has another ride, can't come, or no seat left        stays in line, in case that changes
-// More people than seats: the next in line is asked when someone says no. It runs whenever a car or an
+// More people than seats: the next in line is asked when someone says no. Once the car has left (carLeft) nobody
+// gets a seat or is asked anymore. It runs whenever a car or an
 // invited person's ride changes, and every minute (changed RSVPs).
 
 const HOUR = 3_600_000;
@@ -55,7 +56,9 @@ export async function writeRide(meetingId: number, userId: number, f: RideFields
      ON CONFLICT (meeting_id, user_id) DO UPDATE SET kind = EXCLUDED.kind, seats = EXCLUDED.seats, areas = EXCLUDED.areas,
        leave_time = EXCLUDED.leave_time, driver_id = EXCLUDED.driver_id, area = EXCLUDED.area, invite_teams = EXCLUDED.invite_teams,
        reminded_at = CASE WHEN rides.kind = EXCLUDED.kind AND rides.driver_id IS NOT DISTINCT FROM EXCLUDED.driver_id
-         AND rides.leave_time IS NOT DISTINCT FROM EXCLUDED.leave_time THEN rides.reminded_at END`,
+         AND rides.leave_time IS NOT DISTINCT FROM EXCLUDED.leave_time THEN rides.reminded_at END,
+       -- A driver who left and saves their car again puts it back on the list.
+       left_at = NULL`,
     meetingId,
     userId,
     f.kind,
@@ -83,8 +86,17 @@ export async function afterRideChange(m: Meeting, me: Pick<SessionUser, "id" | "
     if (left.length) await notifyRide(left, m, `${me.name} isn't driving anymore`, "Pick another way home in Rides.");
     if (asked.length) await notifyRide(asked, m, `${me.name} isn't driving anymore`, "Their invitation is off. Pick another way home in Rides.");
   }
+  // A driver who had tapped "Leaving now" put the car back: the call is off, and whoever got it hears.
+  const called =
+    before?.kind === "driver" && now?.kind === "driver"
+      ? (await all<{ id: number }>("DELETE FROM ride_calls WHERE meeting_id = ? AND driver_id = ? RETURNING passenger_id AS id", m.id, me.id)).map((c) => c.id)
+      : [];
+  if (called.length && now) {
+    const leaving = `They now leave ${leavingLabel(now.leave_time ?? null)}. If you were checked out, check in again.`;
+    await notifyRide(called, m, `${firstName(me.name)} isn't leaving yet`, leaving);
+  }
   if (before?.kind === "driver" && now?.kind === "driver" && before.leave_time !== (now.leave_time ?? null)) {
-    const passengers = await passengersOf(m.id, me.id);
+    const passengers = (await passengersOf(m.id, me.id)).filter((id) => !called.includes(id));
     if (passengers.length) {
       await run("UPDATE rides SET reminded_at = NULL WHERE meeting_id = ? AND driver_id = ?", m.id, me.id);
       await notifyRide(passengers, m, `${firstName(me.name)} now leaves ${leavingLabel(now.leave_time ?? null)}`, `You're still riding with ${me.name}.`);
@@ -116,8 +128,13 @@ export async function joinCar(user: Pick<SessionUser, "id" | "name">, m: Meeting
   if (before?.kind === "passenger" && before.driver_id === driverId) return { message: "You're already in this car." };
   const result = await tx(async () => {
     // Locks the driver's row so two people can't take the last seat at once.
-    const d = await one<{ seats: number }>("SELECT seats FROM rides WHERE meeting_id = ? AND user_id = ? AND kind = 'driver' FOR UPDATE", m.id, driverId);
+    const d = await one<{ seats: number; leave_time: string | null; left_at: string | null }>(
+      "SELECT seats, leave_time, left_at FROM rides WHERE meeting_id = ? AND user_id = ? AND kind = 'driver' FOR UPDATE",
+      m.id,
+      driverId,
+    );
     if (!d) return "gone";
+    if (carLeft(m, d)) return "left";
     const taken = (await passengersOf(m.id, driverId)).filter((id) => id !== user.id).length;
     if (taken >= d.seats) return "full";
     const saved = (await savedSeats(m.id)).filter((s) => s.driver_id === driverId && s.user_id !== user.id).length;
@@ -126,6 +143,7 @@ export async function joinCar(user: Pick<SessionUser, "id" | "name">, m: Meeting
     return "ok";
   });
   if (result === "gone") return { error: "That driver isn't driving anymore." };
+  if (result === "left") return { error: "That car has already left. Pick another ride or join the waiting list." };
   if (result === "full") return { error: "That car just filled up. Pick another ride or join the waiting list." };
   if (result === "saved") return { error: "The seats left in that car are saved for people the driver invited. Pick another ride or join the waiting list." };
   await afterRideChange(m, user, before, { kind: "passenger", driver_id: driverId });
@@ -203,6 +221,15 @@ export async function settleInvites(m: Meeting, driverId: number, now = new Date
     const rides = await ridesFor(m.id);
     const driver = rides.find((r) => r.user_id === driverId && r.kind === "driver");
     if (!driver) return [];
+    if (carLeft(m, driver, now)) {
+      // No seat is saved anymore; everyone's back in line, in case the driver puts the car back.
+      await run(
+        "UPDATE ride_invites SET asked_at = NULL, reminded_at = NULL WHERE meeting_id = ? AND driver_id = ? AND declined_at IS NULL AND asked_at IS NOT NULL",
+        m.id,
+        driverId,
+      );
+      return [];
+    }
     const rideOf = new Map(rides.map((r) => [r.user_id, r]));
     // In line: people picked by name first, then those who said they're coming.
     const invites = await all<Invite>(
@@ -240,7 +267,7 @@ export async function settleInvites(m: Meeting, driverId: number, now = new Date
       getsSeat.push({ id: i.user_id, name: i.name, area: ride.area });
       free--;
     }
-    const leaving = now >= leaveAt(m, driver.leave_time) || !!(await one("SELECT 1 FROM ride_calls WHERE meeting_id = ? AND driver_id = ?", m.id, driverId));
+    const leaving = now >= leaveAt(m, driver.leave_time);
     for (const i of invites) {
       if (free <= 0 || leaving) break;
       if (rideOf.has(i.user_id) || !expected.has(i.user_id) || saved.includes(i)) continue;
@@ -264,13 +291,12 @@ export async function sendInviteAsks(now = new Date()) {
   const due = await all<{ meeting_id: number; driver_id: number; user_id: number; reminded_at: string | null; driver: string; areas: string; leave_time: string | null }>(
     `SELECT i.meeting_id, i.driver_id, i.user_id, i.reminded_at, d.name AS driver, r.areas, r.leave_time
        FROM ride_invites i
-       JOIN rides r ON r.meeting_id = i.meeting_id AND r.user_id = i.driver_id AND r.kind = 'driver'
+       JOIN rides r ON r.meeting_id = i.meeting_id AND r.user_id = i.driver_id AND r.kind = 'driver' AND r.left_at IS NULL
        JOIN users d ON d.id = i.driver_id
        JOIN users u ON u.id = i.user_id AND u.active = 1
        JOIN meetings m ON m.id = i.meeting_id AND m.rides = 1 AND m.cancelled = 0 AND m.date >= ?
       WHERE i.asked_at IS NOT NULL AND i.declined_at IS NULL AND (i.reminded_at IS NULL OR i.reminded_at <= ?)
-        AND NOT EXISTS (SELECT 1 FROM rides x WHERE x.meeting_id = i.meeting_id AND x.user_id = i.user_id)
-        AND NOT EXISTS (SELECT 1 FROM ride_calls c WHERE c.meeting_id = i.meeting_id AND c.driver_id = i.driver_id)`,
+        AND NOT EXISTS (SELECT 1 FROM rides x WHERE x.meeting_id = i.meeting_id AND x.user_id = i.user_id)`,
     date,
     new Date(now.getTime() - ASK_EVERY).toISOString(),
   );
@@ -340,7 +366,7 @@ export async function pendingInvites(userId: number, now = new Date()): Promise<
   const rows = await all<Omit<PendingInvite, "meeting">>(
     `SELECT i.meeting_id, i.driver_id, d.name AS driver, r.areas, r.leave_time
        FROM ride_invites i
-       JOIN rides r ON r.meeting_id = i.meeting_id AND r.user_id = i.driver_id AND r.kind = 'driver'
+       JOIN rides r ON r.meeting_id = i.meeting_id AND r.user_id = i.driver_id AND r.kind = 'driver' AND r.left_at IS NULL
        JOIN users d ON d.id = i.driver_id
        JOIN meetings m ON m.id = i.meeting_id AND m.rides = 1 AND m.cancelled = 0 AND m.date >= ?
       WHERE i.user_id = ? AND i.asked_at IS NOT NULL AND i.declined_at IS NULL

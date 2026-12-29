@@ -16,6 +16,8 @@ export type Settings = {
   rsvp_close_hours: number;
   /** Members can check themselves out this many minutes after their meeting ends; before that they ask to be excused. */
   member_self_checkout_min: number;
+  /** This many minutes before each meeting ends, the captains, lead mentors and subteam leads there are reminded to check out their members (0 = off). */
+  lead_checkout_reminder_min: number;
   /** Every this many hours after the day's last meeting ends, captains and subteam leads get who's still checked in (0 = off). */
   checkout_remind_every_hours: number;
   /** This many hours after the day's last meeting ends, anyone still checked in is marked "left without checking out". */
@@ -67,6 +69,7 @@ const DEFAULTS: Omit<Settings, "qr_secret" | "display_key"> = {
   rsvp_reminder_hours: 24,
   rsvp_close_hours: 6,
   member_self_checkout_min: 15,
+  lead_checkout_reminder_min: 10,
   checkout_remind_every_hours: 1,
   missed_checkout_hours: 4,
   mentor_reminder_hours: 3,
@@ -96,6 +99,7 @@ const NUMERIC = new Set([
   "flag_lates",
   "slack_lead_hours",
   "member_self_checkout_min",
+  "lead_checkout_reminder_min",
   "checkout_remind_every_hours",
   "missed_checkout_hours",
   "mentor_reminder_hours",

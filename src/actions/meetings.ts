@@ -179,7 +179,9 @@ export async function updateMeeting(id: number, _: FormState, fd: FormData): Pro
     `UPDATE meetings SET title = ?, base_title = ?, own_title = ?, date = ?, start_time = ?, end_time = ?, mandatory = ?, rsvp = ?, open_to_all = ?, no_checkin = ?, rides = ?, notes = ?, audience = ?,
        -- A moved meeting checks again who has no ride.
        rides_alert_at = CASE WHEN date <> ? OR end_time <> ? THEN NULL ELSE rides_alert_at END,
-       -- …and whether a mentor stays until it closes.
+       -- …reminds the leads there to check out their members…
+       checkout_reminder_at = CASE WHEN date <> ? OR end_time <> ? THEN NULL ELSE checkout_reminder_at END,
+       -- …and checks whether a mentor stays until it closes.
        closing_alert_at = CASE WHEN date <> ? OR start_time <> ? OR end_time <> ? THEN NULL ELSE closing_alert_at END,
        -- A new reminder time or a moved meeting gets its reminder again.
        reminder_sent_at = CASE WHEN reminder_hours IS DISTINCT FROM ?::int OR date <> ? OR start_time <> ? THEN NULL ELSE reminder_sent_at END,
@@ -198,6 +200,8 @@ export async function updateMeeting(id: number, _: FormState, fd: FormData): Pro
     m.rides,
     m.notes,
     audience,
+    m.date,
+    m.end,
     m.date,
     m.end,
     m.date,

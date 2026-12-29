@@ -7,7 +7,7 @@ import { CarPeople, DriverInvites, LeavingNow, RideInvites } from "@/components/
 import { Badge, CHIP_CLASS, Card, Empty, Field, PageHeader } from "@/components/ui";
 import { requireViewer } from "@/lib/auth";
 import { all } from "@/lib/db";
-import { firstName, fmtDate, relativeDay } from "@/lib/format";
+import { firstName, fmtDate, fmtTime, relativeDay } from "@/lib/format";
 import { meetingAccess } from "@/lib/meeting-access";
 import { isClosed, isWeekly, type Meeting } from "@/lib/meetings";
 import { visitsOfMentor } from "@/lib/mentors";
@@ -17,6 +17,7 @@ import {
   BUS_ROUTES,
   RIDE_AREAS,
   boardFrom,
+  carLeft,
   expectedRiders,
   leavingLabel,
   rideAreas,
@@ -39,12 +40,12 @@ const BUSES = Object.keys(BUS_ROUTES) as BusKind[];
 
 const hhmm = (x: number) => `${String(Math.floor(x / 60)).padStart(2, "0")}:${String(x % 60).padStart(2, "0")}`;
 
-/** Leaving times to pick from: every 15 minutes from the start until 2 hours after the end. */
+/** Leaving times to pick from: every 15 minutes from the start until 2 hours after the end, without those a car would be off the list for. */
 function leaveTimes(m: Meeting, current: string | null) {
   const times: string[] = [];
   for (let x = Math.ceil(minutesOf(m.start_time) / 15) * 15; x <= Math.min(minutesOf(m.end_time) + 120, 23 * 60 + 45); x += 15) times.push(hhmm(x));
   if (current && !times.includes(current)) times.push(current);
-  return times.sort();
+  return times.filter((t) => !carLeft(m, { leave_time: t, left_at: null })).sort();
 }
 
 function MeetingId({ m }: { m: Meeting }) {
@@ -256,8 +257,11 @@ export default async function RidesPage({ searchParams }: PageProps<"/rides">) {
   const guest = !!m.open_to_all && !coming(m);
   const rides = await ridesFor(m.id);
   const board = boardFrom(rides, await savedByDriver(m.id));
+  /** Cars that already left are off the list. The people in one still see it as their own. */
+  const cars = board.cars.filter((c) => !carLeft(m, c.driver));
   const mine = rides.find((r) => r.user_id === user.id);
   const myCar = mine?.kind === "driver" ? board.cars.find((c) => c.driver.user_id === user.id) : mine?.kind === "passenger" ? board.cars.find((c) => c.driver.user_id === mine.driver_id) : undefined;
+  const gone = !!myCar && carLeft(m, myCar.driver);
   const { bus_1_reminder, bus_70_reminder } = await getSettings();
   const busTimes = { bus_1: bus_1_reminder, bus_70: bus_70_reminder };
   const declined = new Set(
@@ -265,7 +269,7 @@ export default async function RidesPage({ searchParams }: PageProps<"/rides">) {
       (r) => r.driver_id,
     ),
   );
-  const goingMyWay = mine?.kind === "waiting" ? board.cars.filter((c) => c.free > 0 && rideAreas(c.driver).includes(mine.area ?? "")) : [];
+  const goingMyWay = mine?.kind === "waiting" ? cars.filter((c) => c.free > 0 && rideAreas(c.driver).includes(mine.area ?? "")) : [];
   const offers = goingMyWay.filter((c) => !declined.has(c.driver.user_id));
   // Captains and lead mentors see everyone without a ride; subteam leads their own subteam.
   const unsigned = staff || lead ? (await unsignedRiders(m)).filter((s) => staff || s.subteam === me?.subteam) : [];
@@ -283,7 +287,7 @@ export default async function RidesPage({ searchParams }: PageProps<"/rides">) {
       .sort((a, b) => a.name.localeCompare(b.name)),
     invited: mine?.kind === "driver" ? (await invitesOf(m.id, user.id)).filter((i) => !i.by_team).map((i) => i.user_id) : [],
   };
-  // While a meeting is on, its drivers can call their passengers, whichever meeting the page shows.
+  // While a meeting is on, its drivers can say they're leaving, whichever meeting the page shows.
   const drivingAt = new Set((await all<{ meeting_id: number }>("SELECT meeting_id FROM rides WHERE user_id = ? AND kind = 'driver'", user.id)).map((r) => r.meeting_id));
   const leavingFrom = meetings.find((x) => drivingAt.has(x.id) && canCallNow(x));
   const callable = leavingFrom && boardFrom(leavingFrom.id === m.id ? rides : await ridesFor(leavingFrom.id)).cars.find((c) => c.driver.user_id === user.id);
@@ -291,7 +295,7 @@ export default async function RidesPage({ searchParams }: PageProps<"/rides">) {
   return (
     <div className="mx-auto max-w-2xl space-y-4">
       {info && <AutoRefresh seconds={60} />}
-      {leavingFrom && callable && <LeavingNow meeting={leavingFrom} driverId={user.id} passengers={callable.passengers} />}
+      {leavingFrom && callable && <LeavingNow meeting={leavingFrom} driver={callable.driver} passengers={callable.passengers} />}
       {!info && <RideInvites userId={user.id} />}
       <PageHeader title="Rides home" subtitle={`${m.title} · ${fmtDate(m.date)} · ${m.start_time}–${m.end_time}`} />
 
@@ -333,11 +337,27 @@ export default async function RidesPage({ searchParams }: PageProps<"/rides">) {
                 "You're not required at this meeting, but it's open. If you're coming, pick how you're getting home."
               )}
             </p>
-            <Choices m={m} cars={board.cars} mine={mine} busTimes={busTimes} invites={invites} />
+            <Choices m={m} cars={cars} mine={mine} busTimes={busTimes} invites={invites} />
           </>
         ) : (
           <div className="space-y-3">
-            {mine.kind === "driver" && myCar && (
+            {mine.kind === "driver" && myCar && gone && (
+              <>
+                <div>
+                  <div className="font-semibold">{mine.left_at ? `You left at ${fmtTime(mine.left_at)}` : "Your car is off the list"}</div>
+                  <div className="text-sm text-slate-600">
+                    {mine.left_at
+                      ? "Your car is off the list. Tapped it by mistake? Put your car back, and check in again."
+                      : `You were leaving at ${mine.leave_time}, more than 15 minutes ago. Still here? Put your car back with a new time.`}
+                  </div>
+                </div>
+                {myCar.passengers.length > 0 && <CarPeople driver={myCar.driver} passengers={myCar.passengers} me={user.id} />}
+                <Reveal label="Put my car back">
+                  <DriverForm m={m} current={mine} invites={invites} />
+                </Reveal>
+              </>
+            )}
+            {mine.kind === "driver" && myCar && !gone && (
               <>
                 <div>
                   <div className="font-semibold">You&apos;re driving, leaving {leavingLabel(mine.leave_time)}</div>
@@ -366,12 +386,18 @@ export default async function RidesPage({ searchParams }: PageProps<"/rides">) {
                 <div>
                   <div className="font-semibold">Riding with {myCar.driver.name}</div>
                   <div className="text-sm text-slate-600">
-                    Leaving {leavingLabel(myCar.driver.leave_time)} · to {rideAreas(myCar.driver).join(", ")}
+                    {!gone
+                      ? `Leaving ${leavingLabel(myCar.driver.leave_time)} · to ${rideAreas(myCar.driver).join(", ")}`
+                      : myCar.driver.left_at
+                        ? `${firstName(myCar.driver.name)} tapped "Leaving now" at ${fmtTime(myCar.driver.left_at)}. Go to the main hallway.`
+                        : `${firstName(myCar.driver.name)} was leaving at ${myCar.driver.leave_time}, so the car is off the list.`}
                   </div>
                 </div>
                 <CarPeople driver={myCar.driver} passengers={myCar.passengers} me={user.id} />
                 <p className="text-xs text-slate-500">
-                  You&apos;ll get a reminder 30 minutes before you leave, and your phone rings when {firstName(myCar.driver.name)} taps &quot;Leaving now&quot;.
+                  {gone
+                    ? "Missed it? Tap Change to pick another way home."
+                    : `You'll get a reminder 30 minutes before you leave, and your phone rings when ${firstName(myCar.driver.name)} taps "Leaving now". Answering "I'm coming" checks you out.`}
                 </p>
               </>
             )}
@@ -417,7 +443,7 @@ export default async function RidesPage({ searchParams }: PageProps<"/rides">) {
               <div className="flex flex-wrap gap-2">
                 <Reveal label="Change">
                   <div className="w-full rounded-xl border border-slate-200 p-3">
-                    <Choices m={m} cars={board.cars} mine={mine} busTimes={busTimes} invites={invites} />
+                    <Choices m={m} cars={cars} mine={mine} busTimes={busTimes} invites={invites} />
                   </div>
                 </Reveal>
                 <CancelRide m={m} label={mine.kind === "passenger" ? "Leave this car" : mine.kind === "waiting" ? "Leave the list" : "Undo"} />
@@ -444,12 +470,12 @@ export default async function RidesPage({ searchParams }: PageProps<"/rides">) {
         </Card>
       )}
 
-      <Card title={`Cars (${board.cars.length})`}>
-        {board.cars.length === 0 ? (
-          <Empty>No drivers yet.</Empty>
+      <Card title={`Cars (${cars.length})`}>
+        {cars.length === 0 ? (
+          <Empty>{board.cars.length ? "Every car has left." : "No drivers yet."}</Empty>
         ) : (
           <ul className="divide-y divide-slate-100">
-            {board.cars.map((c) => (
+            {cars.map((c) => (
               <li key={c.driver.user_id} className="py-3">
                 <div className="flex items-start justify-between gap-3">
                   <CarLine car={c} />

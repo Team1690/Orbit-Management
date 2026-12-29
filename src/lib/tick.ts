@@ -8,6 +8,7 @@ import { sendMentorVisitReminders } from "./mentor-notices";
 import { saveMentorPlans } from "./mentors";
 import { checkClosingMentors } from "./closing-mentor";
 import { sendCheckoutFollowUps } from "./checkout-reminders";
+import { remindLeadsToCheckOut } from "./lead-checkouts";
 import { sendCheckinReminders } from "./checkin-reminders";
 import { applyStandingLatesToNewMeetings } from "./standing-lates";
 import { ringCalls } from "./ride-calls";
@@ -44,6 +45,7 @@ export async function runTick(force = false) {
   await sendMeetingSummaries(new Date(now));
   await createRsvpVisits(new Date(now));
   await sendCheckinReminders(new Date(now));
+  await remindLeadsToCheckOut(new Date(now));
   await sendCheckoutFollowUps(new Date(now));
   await sendRideInvites(new Date(now));
   await sendRideSignupReminders(new Date(now));

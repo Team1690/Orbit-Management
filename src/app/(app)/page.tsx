@@ -100,10 +100,13 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
     ridesToday.find((m) => !!m.open_to_all && !(mentor && isWeekly(m)));
   const rideNotComing = rideMeeting ? (await rsvpsFor([rideMeeting.id])).some((r) => r.user_id === user.id && r.response === "no") : true;
   const rides = rideMeeting && !rideNotComing ? await ridesFor(rideMeeting.id) : [];
-  const myRide = rideSummary(
-    rides.find((r) => r.user_id === user.id),
-    boardFrom(rides).cars,
-  );
+  const myRide =
+    rideMeeting &&
+    rideSummary(
+      rideMeeting,
+      rides.find((r) => r.user_id === user.id),
+      boardFrom(rides).cars,
+    );
   const plan = await mentorPlan(t, 7);
   const mentorsToday = plan[0].entries.filter((e) => !e.skipped && e.mentorId !== user.id);
   const myVisits = plan.flatMap((d) => d.entries.filter((e) => e.mentorId === user.id).map((e) => ({ ...e, date: d.date })));

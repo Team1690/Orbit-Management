@@ -2,14 +2,18 @@ import type { SessionUser } from "./auth";
 import { all, one, run } from "./db";
 import { photoUrl } from "./photos";
 import { pushToUsers } from "./push";
+import { settleInvites } from "./ride-signups";
 import { notifyRide, ridesUrl } from "./rides";
 import { meetingWindow, type Meeting } from "./meetings";
 import { getSettings } from "./settings";
 import { localParts } from "./timeutil";
+import { checkOut } from "./visits";
 
 // "Leaving now": a driver calls everyone riding with them to the main hallway. An app like this can't place a
 // phone call, so it rings the way it can: an insistent notification (PushPayload.ring) again and again until
 // the passenger answers, and a full-screen alarm with sound for anyone who has the app open (ride-call.tsx).
+// The driver is checked out and their car comes off the list; a passenger who answers "I'm coming" is checked out too.
+//   leaveNow     the driver's tap
 //   startCall    the first ring
 //   keepRinging  the next ones, right after the driver's tap was answered (Vercel gives it a minute)
 //   ringCalls    every minute from the tick, for the rest
@@ -28,6 +32,14 @@ const AFTER_END = 2 * 3_600_000;
 export function canCallNow(m: Meeting, now = new Date()) {
   const { start, end } = meetingWindow(m);
   return !m.cancelled && !!m.rides && now >= start && now.getTime() <= end.getTime() + AFTER_END;
+}
+
+/** The driver goes: their car is off the list, they're checked out, and their passengers are called. Returns how many. */
+export async function leaveNow(m: Meeting, driverId: number, now = new Date()) {
+  await run("UPDATE rides SET left_at = ? WHERE meeting_id = ? AND user_id = ? AND kind = 'driver' AND left_at IS NULL", now.toISOString(), m.id, driverId);
+  await checkOut(driverId, "self", now);
+  await settleInvites(m, driverId, now);
+  return startCall(m, driverId, now);
 }
 
 /** Rings the driver's passengers; when some already answered, only the others. Returns how many. */
@@ -144,7 +156,10 @@ export async function incomingCall(userId: number, now = new Date()): Promise<{ 
   return { call: null, watch: riding.some((m) => canCallNow(m, now)) };
 }
 
-/** "I'm coming" or "Not coming": stops the ringing. The driver sees it in Rides, and is told when someone isn't coming. */
+/**
+ * "I'm coming" or "Not coming": stops the ringing. The driver sees it in Rides, and is told when someone isn't
+ * coming. Whoever is coming is checked out. Returns whether they were.
+ */
 export async function answerCall(user: Pick<SessionUser, "id" | "name">, m: Meeting, driverId: number, coming: boolean) {
   const said = await run(
     "UPDATE ride_calls SET answered_at = ?, coming = ? WHERE meeting_id = ? AND driver_id = ? AND passenger_id = ? AND answered_at IS NULL",
@@ -154,7 +169,8 @@ export async function answerCall(user: Pick<SessionUser, "id" | "name">, m: Meet
     driverId,
     user.id,
   );
-  if (said.changes > 0 && !coming) {
-    await notifyRide([driverId], m, `${user.name} isn't coming with you`, "They answered your call. No need to wait for them.", { icon: await photoUrl(user.id), tag: `ride-${m.id}-with-${user.id}` });
-  }
+  if (said.changes === 0) return false;
+  if (coming) return !!(await checkOut(user.id, "self"));
+  await notifyRide([driverId], m, `${user.name} isn't coming with you`, "They answered your call. No need to wait for them.", { icon: await photoUrl(user.id), tag: `ride-${m.id}-with-${user.id}` });
+  return false;
 }

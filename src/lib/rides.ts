@@ -1,6 +1,6 @@
 import { audienceMember, inAudience, parseAudience } from "./audience";
 import { all, run } from "./db";
-import { firstName, relativeDay } from "./format";
+import { firstName, fmtTime, relativeDay } from "./format";
 import { canSee } from "./meeting-access";
 import { getMeeting, isWeekly, meetingWindow, type Meeting } from "./meetings";
 import { meetingMentors } from "./mentors";
@@ -14,7 +14,9 @@ import { volunteeredMeetingIds } from "./volunteers";
 
 // Rides home. A meeting with rides on (meetings.rides, or copied from its weekly slot) asks every student
 // how they're getting home, one row per person in `rides`:
-//   driver     seats, areas ("|"-joined), leave_time ("HH:MM", or NULL = when the workshop closes)
+//   driver     seats, areas ("|"-joined), leave_time ("HH:MM", or NULL = when the workshop closes). left_at: when
+//              they tapped "Leaving now". The car is off the list from then on, or once the leaving time they
+//              picked is more than 15 minutes ago (carLeft); its rows stay, so nobody in it counts as without a ride.
 //   passenger  driver_id: riding with that driver
 //   waiting    area: the waiting list for that area. A driver who signs up for it (or frees a seat) messages
 //              everyone waiting there once (ride_offers), and they can join with one tap or say no thanks.
@@ -42,6 +44,8 @@ export type Ride = {
   seats: number | null;
   areas: string | null;
   leave_time: string | null;
+  /** For drivers: when they tapped "Leaving now" (ride-calls.ts). */
+  left_at: string | null;
   driver_id: number | null;
   area: string | null;
   /** For drivers: the teams they invited, "|"-joined (ride-signups.ts). */
@@ -55,6 +59,8 @@ export type Ride = {
 
 const HOUR = 3_600_000;
 const REMIND_BEFORE = 30 * 60_000;
+/** A car whose leaving time passed longer ago than this is off the list. */
+const OFF_LIST_AFTER = 15 * 60_000;
 
 export const rideAreas = (r: Pick<Ride, "areas">) => (r.areas ? r.areas.split("|") : []);
 
@@ -62,9 +68,14 @@ export const rideAreas = (r: Pick<Ride, "areas">) => (r.areas ? r.areas.split("|
 export const leavingLabel = (leaveTime: string | null) => (leaveTime ? `at ${leaveTime}` : "when the workshop closes");
 
 /** One line about someone's sign-up, for their home screen. */
-export function rideSummary(mine: Ride | undefined, cars: Car[]) {
+export function rideSummary(m: Meeting, mine: Ride | undefined, cars: Car[]) {
   if (!mine) return null;
   const car = cars.find((c) => c.driver.user_id === (mine.kind === "driver" ? mine.user_id : mine.driver_id));
+  if (car && carLeft(m, car.driver)) {
+    const { left_at, leave_time, name } = car.driver;
+    if (mine.kind === "driver") return left_at ? `You left at ${fmtTime(left_at)}` : `You were leaving at ${leave_time}, so your car is off the list`;
+    return left_at ? `With ${name}, who left at ${fmtTime(left_at)}` : `With ${name}, who was leaving at ${leave_time}`;
+  }
   switch (mine.kind) {
     case "driver":
       return `Driving, leaving ${leavingLabel(mine.leave_time)} · ${car?.passengers.length ?? 0} of ${mine.seats} seats taken`;
@@ -80,6 +91,11 @@ export function rideSummary(mine: Ride | undefined, cars: Car[]) {
 /** When a driver leaves: their time, or the meeting's end ("when the workshop closes"). */
 export function leaveAt(m: Pick<Meeting, "date" | "start_time" | "end_time">, leaveTime: string | null) {
   return leaveTime ? zonedToUtc(m.date, leaveTime, tz()) : meetingWindow(m).end;
+}
+
+/** Whether a driver's car is off the list: they tapped "Leaving now", or the time they picked is more than 15 minutes ago. */
+export function carLeft(m: Meeting, driver: Pick<Ride, "leave_time" | "left_at">, now = new Date()) {
+  return !!driver.left_at || (!!driver.leave_time && now.getTime() > leaveAt(m, driver.leave_time).getTime() + OFF_LIST_AFTER);
 }
 
 export function ridesFor(meetingId: number) {
@@ -181,7 +197,7 @@ export async function offerSeats(meetingId: number, driverId: number) {
   if (!m || !m.rides || m.cancelled) return;
   const rides = await ridesFor(meetingId);
   const car = boardFrom(rides, await savedByDriver(meetingId)).cars.find((c) => c.driver.user_id === driverId);
-  if (!car || car.free === 0) return;
+  if (!car || car.free === 0 || carLeft(m, car.driver)) return;
   const areas = rideAreas(car.driver);
   const told = new Set(
     (await all<{ passenger_id: number }>("SELECT passenger_id FROM ride_offers WHERE meeting_id = ? AND driver_id = ?", meetingId, driverId)).map((r) => r.passenger_id),
@@ -377,7 +393,7 @@ export async function sendRideReminders(now = new Date()) {
   for (const m of meetings) {
     const rides = await ridesFor(m.id);
     for (const { driver, passengers } of boardFrom(rides).cars) {
-      if (passengers.length === 0) continue;
+      if (passengers.length === 0 || driver.left_at) continue;
       const at = leaveAt(m, driver.leave_time).getTime();
       if (now.getTime() < at - REMIND_BEFORE || now.getTime() >= at) continue;
       const when = leavingLabel(driver.leave_time);

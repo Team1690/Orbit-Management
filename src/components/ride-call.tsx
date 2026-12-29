@@ -173,6 +173,7 @@ export function RideCall({ initial }: { initial: State }) {
           >
             I&apos;m coming
           </button>
+          <p className="text-sm">This also checks you out.</p>
           <button type="button" disabled={busy} onClick={() => answer(false)} className="w-full py-2 text-base font-medium underline disabled:opacity-60">
             I&apos;m not coming
           </button>

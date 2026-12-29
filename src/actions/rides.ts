@@ -8,7 +8,7 @@ import { TIME_RE, int, str, type FormState } from "@/lib/forms";
 import { getMeeting, type Meeting } from "@/lib/meetings";
 import { EXTRA_TEAMS, SUBTEAMS, getMember } from "@/lib/members";
 import { today } from "@/lib/periods";
-import { canCallNow, keepRinging, startCall } from "@/lib/ride-calls";
+import { canCallNow, keepRinging, leaveNow } from "@/lib/ride-calls";
 import {
   afterRideChange,
   currentRide,
@@ -21,7 +21,7 @@ import {
   type CurrentRide,
   type RideFields,
 } from "@/lib/ride-signups";
-import { BUS_ROUTES, RIDE_AREAS, canRide } from "@/lib/rides";
+import { BUS_ROUTES, RIDE_AREAS, canRide, carLeft } from "@/lib/rides";
 
 // Signing up for a ride home (see rides.ts and ride-signups.ts). Every action takes the meeting in meeting_id
 // and works on the signed-in person's own sign-up.
@@ -51,6 +51,7 @@ export async function driveRide(_: FormState, fd: FormData): Promise<FormState> 
   if (seats === null || seats < 1 || seats > 8) return { error: "Pick how many students you can take (1–8)." };
   if (areas.length === 0) return { error: "Pick at least one area you can drive to." };
   if (leave && !TIME_RE.test(leave)) return { error: "Pick when you're leaving." };
+  if (leave && carLeft(m, { leave_time: leave, left_at: null })) return { error: `It's past ${leave}. Pick a later time, or "When the workshop closes".` };
   const before = await currentRide(m.id, user.id);
   const taken = before?.kind === "driver" ? (await passengersOf(m.id, user.id)).length : 0;
   if (taken > seats) return { error: `${taken} students are already riding with you. Keep at least ${taken} seats.` };
@@ -134,15 +135,17 @@ export async function declineOffer(_: FormState, fd: FormData): Promise<FormStat
   return undefined;
 }
 
-/** "Leaving now": calls everyone in the driver's car to the main hallway, ringing until they answer (ride-calls.ts). */
+/**
+ * "Leaving now": checks the driver out, takes their car off the list and calls everyone in it to the main hallway,
+ * ringing until they answer (ride-calls.ts).
+ */
 export async function leavingNow(_: FormState, fd: FormData): Promise<FormState> {
   const c = await context(fd);
   if ("error" in c) return { error: c.error };
   const { user, m } = c;
   if ((await currentRide(m.id, user.id))?.kind !== "driver") return { error: "You're not driving from this meeting." };
-  if (!canCallNow(m)) return { error: "You can call your passengers once the meeting has started." };
-  if ((await startCall(m, user.id)) === 0) return { error: "Nobody is riding with you." };
-  after(() => keepRinging().catch((err) => console.error("[orbit] ride call failed", err)));
+  if (!canCallNow(m)) return { error: "You can do this once the meeting has started." };
+  if ((await leaveNow(m, user.id)) > 0) after(() => keepRinging().catch((err) => console.error("[orbit] ride call failed", err)));
   revalidatePath("/", "layout");
   return undefined;
 }

@@ -609,6 +609,11 @@ const MIGRATIONS: string[] = [
   UPDATE meetings SET open_to_all = 1, fyi_sent_at = COALESCE(fyi_sent_at, to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
    WHERE open_to_all = 0 AND audience IS NULL AND (schedule_id IS NOT NULL OR base_title IS NOT NULL);
   `,
+
+  // 31: when a driver tapped "Leaving now" (ride-calls.ts): their car is off the list in Rides from then on.
+  `
+  ALTER TABLE rides ADD COLUMN left_at TEXT;
+  `,
 ];
 
 /** Lock id shared by every app instance, so only one of them migrates at a time. */

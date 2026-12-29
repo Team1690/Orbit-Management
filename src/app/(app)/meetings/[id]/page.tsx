@@ -50,10 +50,10 @@ const WHO = [
 ];
 const notHere = (e: AttendanceEntry) => e.status === "absent" || e.status === "missing";
 const ANSWERS: { value: string; label: string; pred: (e: AttendanceEntry) => boolean }[] = [
-  { value: "coming", label: "Coming", pred: (e) => e.rsvp?.response === "yes" },
+  { value: "coming", label: "Coming (late included)", pred: (e) => e.rsvp?.response === "yes" || e.rsvp?.response === "late" },
   { value: "coming_late", label: "Coming late", pred: (e) => e.rsvp?.response === "late" },
-  { value: "cant", label: "Can't come", pred: (e) => e.rsvp?.response === "no" },
   { value: "no_answer", label: "No answer", pred: (e) => !e.rsvp },
+  { value: "cant", label: "Not coming", pred: (e) => e.rsvp?.response === "no" },
 ];
 const ARRIVALS: typeof ANSWERS = [
   { value: "present", label: "Present", pred: (e) => e.status === "present" },

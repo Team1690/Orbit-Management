@@ -21,6 +21,7 @@ export async function saveSettings(_: FormState, fd: FormData): Promise<FormStat
   const remindHours = int(fd, "rsvp_reminder_hours");
   const closeHours = int(fd, "rsvp_close_hours");
   const selfCheckout = int(fd, "member_self_checkout_min");
+  const leadCheckout = int(fd, "lead_checkout_reminder_min");
   const remindEvery = int(fd, "checkout_remind_every_hours");
   const missedAfter = int(fd, "missed_checkout_hours");
   const mentorRemind = int(fd, "mentor_reminder_hours");
@@ -48,6 +49,9 @@ export async function saveSettings(_: FormState, fd: FormData): Promise<FormStat
     return { error: `Answers must close 0 (never) or fewer hours before than the RSVP window (${rsvpHours}).` };
   }
   if (selfCheckout === null || selfCheckout < 0 || selfCheckout > 240) return { error: "Members can check themselves out 0–240 minutes after the meeting ends." };
+  if (leadCheckout === null || leadCheckout < 0 || leadCheckout > 60) {
+    return { error: "Remind leads to check out their members 1–60 minutes before the meeting ends, or 0 to turn it off." };
+  }
   if (remindEvery === null || remindEvery < 0 || remindEvery > 24) return { error: "Remind about check-outs every 1–24 hours, or 0 to turn it off." };
   if (missedAfter === null || missedAfter < 1 || missedAfter > 48) return { error: "Mark a missed check-out 1–48 hours after the meeting ends." };
   if (mentorRemind === null || mentorRemind < 0 || mentorRemind > 24) return { error: "Remind mentors 1–24 hours before their visit, or 0 to turn it off." };
@@ -71,6 +75,7 @@ export async function saveSettings(_: FormState, fd: FormData): Promise<FormStat
   await setSetting("rsvp_reminder_hours", remindHours);
   await setSetting("rsvp_close_hours", closeHours);
   await setSetting("member_self_checkout_min", selfCheckout);
+  await setSetting("lead_checkout_reminder_min", leadCheckout);
   await setSetting("checkout_remind_every_hours", remindEvery);
   await setSetting("missed_checkout_hours", missedAfter);
   await setSetting("mentor_reminder_hours", mentorRemind);

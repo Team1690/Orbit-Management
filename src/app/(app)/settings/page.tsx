@@ -62,6 +62,12 @@ export default async function SettingsPage() {
             <input name="member_self_checkout_min" type="number" min={0} max={240} defaultValue={s.member_self_checkout_min} className="input" />
           </Field>
           <Field
+            label="Remind leads to check out their members (minutes before the end)"
+            hint="Before every meeting ends, the captains, lead mentors and subteam leads who are there get which of their subteam's members are still checked in. 0 turns it off."
+          >
+            <input name="lead_checkout_reminder_min" type="number" min={0} max={60} defaultValue={s.lead_checkout_reminder_min} className="input" />
+          </Field>
+          <Field
             label="Remind who's still checked in every (hours)"
             hint="After the day's last meeting ends, captains and subteam leads get who still needs checking out, this often. 0 turns it off."
           >

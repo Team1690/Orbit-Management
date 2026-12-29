@@ -27,8 +27,8 @@ export async function POST(request: NextRequest) {
   }
   let message = "";
   if (body?.kind === "call") {
-    await answerCall(user, m, driverId, yes);
-    message = yes ? "Your driver knows you're on your way." : "Your driver knows you're not coming.";
+    const checkedOut = await answerCall(user, m, driverId, yes);
+    message = !yes ? "Your driver knows you're not coming." : `Your driver knows you're on your way.${checkedOut ? " You're checked out." : ""}`;
   } else if (body?.kind === "invite") {
     if (yes) {
       const result = await joinCar(user, m, driverId);

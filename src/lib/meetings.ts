@@ -33,6 +33,7 @@ export type Meeting = {
   /** Open: everyone sees it and gets an FYI; closed (0): only the people invited see it. */
   open_to_all: number;
   fyi_sent_at: string | null;
+  /** When the leads there were reminded to check out their members (lead-checkouts.ts). */
   checkout_reminder_at: string | null;
   /** One-off meetings with no check-in: answering Coming or Late counts as being there (attendance.ts, rsvp-visits.ts). */
   no_checkin: number;

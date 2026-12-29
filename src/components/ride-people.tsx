@@ -115,9 +115,13 @@ export async function RideInvites({ userId }: { userId: number }) {
   );
 }
 
-/** For a driver while their meeting is on: "Leaving now" rings everyone in their car, and shows who answered. */
-export async function LeavingNow({ meeting: m, driverId, passengers }: { meeting: Meeting; driverId: number; passengers: Ride[] }) {
-  const calls = await callAnswers(m.id, driverId);
+/**
+ * For a driver while their meeting is on: "Leaving now" rings everyone in their car, checks the driver out and
+ * takes the car off the list; then it shows who answered, for a while.
+ */
+export async function LeavingNow({ meeting: m, driver, passengers }: { meeting: Meeting; driver: Ride; passengers: Ride[] }) {
+  const calls = await callAnswers(m.id, driver.user_id);
+  if (driver.left_at && calls.length === 0) return null;
   const answered = calls.filter((c) => c.answered_at).length;
   return (
     <Card className="border-rose-300">
@@ -125,8 +129,8 @@ export async function LeavingNow({ meeting: m, driverId, passengers }: { meeting
       <ActionForm action={leavingNow}>
         <input type="hidden" name="meeting_id" value={m.id} />
         <SubmitButton
-          className={`btn w-full ${calls.length ? "btn-secondary" : "btn-danger py-4 text-lg"} ${passengers.length ? "" : "pointer-events-none opacity-50"}`}
-          pendingText="Calling…"
+          className={`btn w-full ${calls.length ? "btn-secondary" : "btn-danger py-4 text-lg"}`}
+          pendingText={passengers.length ? "Calling…" : "Checking you out…"}
         >
           {!calls.length ? "Leaving now" : answered < calls.length ? "Call again: those who didn't answer" : "Call everyone again"}
         </SubmitButton>
@@ -134,25 +138,28 @@ export async function LeavingNow({ meeting: m, driverId, passengers }: { meeting
       {calls.length === 0 ? (
         <p className="mt-2 text-center text-sm text-slate-600">
           {passengers.length
-            ? `Calls ${passengers.map((p) => p.name).join(", ")} to the main hallway. Their phones keep ringing until they answer.`
-            : "Nobody is riding with you yet. When someone joins, this calls them to the main hallway."}
+            ? `Checks you out and calls ${passengers.map((p) => p.name).join(", ")} to the main hallway. Their phones keep ringing until they answer, and whoever is coming is checked out too.`
+            : "Checks you out and takes your car off the list. Nobody is riding with you."}
         </p>
       ) : (
-        <ul className="mt-3 space-y-2">
-          {calls.map((c) => (
-            <li key={c.user_id} className="flex items-center gap-3 text-sm">
-              <PersonAvatar id={c.user_id} name={c.name} size={36} />
-              <span className="min-w-0 flex-1 truncate font-medium">{c.name}</span>
-              {!c.answered_at ? (
-                <Badge tone="yellow">Called at {fmtTime(c.called_at)}, no answer yet</Badge>
-              ) : c.coming ? (
-                <Badge tone="green">Coming</Badge>
-              ) : (
-                <Badge tone="red">Not coming</Badge>
-              )}
-            </li>
-          ))}
-        </ul>
+        <>
+          {driver.left_at && <p className="mt-2 text-center text-sm text-slate-600">You were checked out, and so is everyone who says they&apos;re coming.</p>}
+          <ul className="mt-3 space-y-2">
+            {calls.map((c) => (
+              <li key={c.user_id} className="flex items-center gap-3 text-sm">
+                <PersonAvatar id={c.user_id} name={c.name} size={36} />
+                <span className="min-w-0 flex-1 truncate font-medium">{c.name}</span>
+                {!c.answered_at ? (
+                  <Badge tone="yellow">Called at {fmtTime(c.called_at)}, no answer yet</Badge>
+                ) : c.coming ? (
+                  <Badge tone="green">Coming</Badge>
+                ) : (
+                  <Badge tone="red">Not coming</Badge>
+                )}
+              </li>
+            ))}
+          </ul>
+        </>
       )}
     </Card>
   );
